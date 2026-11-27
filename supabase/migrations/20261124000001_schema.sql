@@ -1,81 +1,97 @@
+
 -- =====================================================================
 -- TenderNinja — Phase 1 MVP schema
+-- Fresh database setup
 -- =====================================================================
-create extension if not exists pg_trgm;
 
--- ---------- Profiles (har login user) ----------
-create table public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
-  role text not null default 'msme' check (role in ('msme','consultant','admin')),
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+-- ---------- Profiles ----------
+CREATE TABLE public.profiles (
+  id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  role text NOT NULL DEFAULT 'msme'
+    CHECK (role IN ('msme','consultant','admin')),
   full_name text,
   phone text,
-  language text not null default 'hi' check (language in ('hi','en')),
-  onboarded boolean not null default false,
-  created_at timestamptz not null default now()
+  language text NOT NULL DEFAULT 'hi'
+    CHECK (language IN ('hi','en')),
+  onboarded boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- ---------- Plans ----------
-create table public.plans (
-  code text primary key,                       -- basic_m, basic_y, pro_m, pro_y, consultant_m, consultant_plus_m
-  tier text not null check (tier in ('basic','pro','consultant','consultant_plus')),
-  name_hi text not null,
-  name_en text not null,
-  price_inr integer not null,
-  billing text not null check (billing in ('monthly','yearly')),
-  client_limit integer not null default 1,
-  razorpay_plan_id text,                       -- Razorpay dashboard me plan bana ke yahan daalein
-  features_hi text[] not null default '{}',
-  features_en text[] not null default '{}',
-  sort integer not null default 0,
-  active boolean not null default true
+CREATE TABLE public.plans (
+  code text PRIMARY KEY,
+  tier text NOT NULL
+    CHECK (tier IN ('basic','pro','consultant','consultant_plus')),
+  name_hi text NOT NULL,
+  name_en text NOT NULL,
+  price_inr integer NOT NULL,
+  billing text NOT NULL
+    CHECK (billing IN ('monthly','yearly')),
+  client_limit integer NOT NULL DEFAULT 1,
+  razorpay_plan_id text,
+  features_hi text[] NOT NULL DEFAULT '{}',
+  features_en text[] NOT NULL DEFAULT '{}',
+  sort integer NOT NULL DEFAULT 0,
+  active boolean NOT NULL DEFAULT true
 );
 
 -- ---------- Subscriptions ----------
-create table public.subscriptions (
-  id uuid primary key default gen_random_uuid(),
-  profile_id uuid not null references public.profiles(id) on delete cascade,
-  plan_code text references public.plans(code),
-  tier text not null default 'trial' check (tier in ('trial','basic','pro','consultant','consultant_plus')),
-  status text not null default 'trialing' check (status in ('trialing','created','active','past_due','cancelled','expired')),
-  current_period_end timestamptz not null default now() + interval '3 days',
-  client_limit integer not null default 1,
-  razorpay_subscription_id text unique,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+CREATE TABLE public.subscriptions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  profile_id uuid NOT NULL
+    REFERENCES public.profiles(id) ON DELETE CASCADE,
+  plan_code text REFERENCES public.plans(code),
+  tier text NOT NULL DEFAULT 'trial'
+    CHECK (tier IN ('trial','basic','pro','consultant','consultant_plus')),
+  status text NOT NULL DEFAULT 'trialing'
+    CHECK (status IN ('trialing','created','active','past_due','cancelled','expired')),
+  current_period_end timestamptz NOT NULL DEFAULT now() + interval '3 days',
+  client_limit integer NOT NULL DEFAULT 1,
+  razorpay_subscription_id text UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
-create index on public.subscriptions (profile_id, created_at desc);
 
--- ---------- Businesses (MSME ka profile; consultant ke clients) ----------
-create table public.businesses (
-  id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references public.profiles(id) on delete cascade, -- jo manage karta hai
-  user_id uuid references public.profiles(id) on delete set null,          -- client ka apna login (optional)
-  name text not null,
-  whatsapp text,                                  -- 91XXXXXXXXXX
-  keywords text[] not null default '{}',
-  exclude_words text[] not null default '{}',
-  sources text[] not null default '{GEM,UP}',
-  districts text[] not null default '{}',
+CREATE INDEX subscriptions_profile_created_idx
+ON public.subscriptions (profile_id, created_at DESC);
+
+-- ---------- Businesses ----------
+CREATE TABLE public.businesses (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL
+    REFERENCES public.profiles(id) ON DELETE CASCADE,
+  user_id uuid
+    REFERENCES public.profiles(id) ON DELETE SET NULL,
+  name text NOT NULL,
+  whatsapp text,
+  keywords text[] NOT NULL DEFAULT '{}',
+  exclude_words text[] NOT NULL DEFAULT '{}',
+  sources text[] NOT NULL DEFAULT '{GEM,UP}',
+  districts text[] NOT NULL DEFAULT '{}',
   max_value_lakh numeric,
   turnover_lakh numeric,
   experience_years numeric,
-  is_mse boolean not null default true,
-  is_startup boolean not null default false,
-  whatsapp_alerts boolean not null default true,
+  is_mse boolean NOT NULL DEFAULT true,
+  is_startup boolean NOT NULL DEFAULT false,
+  whatsapp_alerts boolean NOT NULL DEFAULT true,
   notes text,
-  active boolean not null default true,
+  active boolean NOT NULL DEFAULT true,
   last_matched_at timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz NOT NULL DEFAULT now()
 );
-create index on public.businesses (owner_id);
-create index on public.businesses (user_id);
+
+CREATE INDEX businesses_owner_id_idx ON public.businesses (owner_id);
+CREATE INDEX businesses_user_id_idx ON public.businesses (user_id);
 
 -- ---------- Tenders ----------
-create table public.tenders (
-  id uuid primary key default gen_random_uuid(),
-  source text not null check (source in ('GEM','UP','CPPP','MANUAL')),
-  external_id text not null,
-  title text not null,
+CREATE TABLE public.tenders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source text NOT NULL
+    CHECK (source IN ('GEM','UP','CPPP','MANUAL')),
+  external_id text NOT NULL,
+  title text NOT NULL,
   ministry text,
   department text,
   organisation text,
@@ -97,264 +113,561 @@ create table public.tenders (
   summary_hi text,
   summary_en text,
   documents text[],
-  keywords_hit text[] not null default '{}',
+  keywords_hit text[] NOT NULL DEFAULT '{}',
   enriched_at timestamptz,
-  enrich_attempts integer not null default 0,
+  enrich_attempts integer NOT NULL DEFAULT 0,
   raw jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  unique (source, external_id)
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (source, external_id)
 );
-create index on public.tenders (end_date);
-create index on public.tenders (created_at desc);
-create index tenders_title_trgm on public.tenders using gin (title gin_trgm_ops);
 
--- ---------- Matches (business x tender) ----------
-create table public.matches (
-  id uuid primary key default gen_random_uuid(),
-  business_id uuid not null references public.businesses(id) on delete cascade,
-  tender_id uuid not null references public.tenders(id) on delete cascade,
-  verdict text not null check (verdict in ('eligible','maybe','not_eligible')),
-  score integer not null default 50,
+CREATE INDEX tenders_end_date_idx ON public.tenders (end_date);
+CREATE INDEX tenders_created_at_idx ON public.tenders (created_at DESC);
+
+CREATE INDEX tenders_title_trgm
+ON public.tenders USING gin (title gin_trgm_ops);
+
+-- ---------- Matches ----------
+CREATE TABLE public.matches (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id uuid NOT NULL
+    REFERENCES public.businesses(id) ON DELETE CASCADE,
+  tender_id uuid NOT NULL
+    REFERENCES public.tenders(id) ON DELETE CASCADE,
+  verdict text NOT NULL
+    CHECK (verdict IN ('eligible','maybe','not_eligible')),
+  score integer NOT NULL DEFAULT 50,
   reason_hi text,
   reason_en text,
-  status text not null default 'new' check (status in ('new','interested','applied','skipped','won','lost')),
-  feedback smallint not null default 0 check (feedback in (-1,0,1)),
+  status text NOT NULL DEFAULT 'new'
+    CHECK (status IN ('new','interested','applied','skipped','won','lost')),
+  feedback smallint NOT NULL DEFAULT 0
+    CHECK (feedback IN (-1,0,1)),
   notified_at timestamptz,
   reminded_at timestamptz,
   corrigendum_notified_at timestamptz,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  unique (business_id, tender_id)
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (business_id, tender_id)
 );
-create index on public.matches (business_id, created_at desc);
-create index on public.matches (status);
+
+CREATE INDEX matches_business_created_idx
+ON public.matches (business_id, created_at DESC);
+
+CREATE INDEX matches_status_idx ON public.matches (status);
 
 -- ---------- Bid Seva ----------
-create table public.bid_seva_requests (
-  id uuid primary key default gen_random_uuid(),
-  business_id uuid not null references public.businesses(id) on delete cascade,
-  tender_id uuid not null references public.tenders(id) on delete cascade,
-  requested_by uuid not null references public.profiles(id) on delete cascade,
-  status text not null default 'new' check (status in ('new','assigned','in_progress','submitted','closed','cancelled')),
+CREATE TABLE public.bid_seva_requests (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id uuid NOT NULL
+    REFERENCES public.businesses(id) ON DELETE CASCADE,
+  tender_id uuid NOT NULL
+    REFERENCES public.tenders(id) ON DELETE CASCADE,
+  requested_by uuid NOT NULL
+    REFERENCES public.profiles(id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'new'
+    CHECK (status IN ('new','assigned','in_progress','submitted','closed','cancelled')),
   assigned_to text,
   fee_inr integer,
   customer_note text,
   admin_note text,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- ---------- Notifications, push tokens, run logs ----------
-create table public.notifications (
-  id uuid primary key default gen_random_uuid(),
-  business_id uuid references public.businesses(id) on delete cascade,
-  profile_id uuid references public.profiles(id) on delete cascade,
-  type text not null check (type in ('digest','reminder','corrigendum','broadcast','otp')),
-  channel text not null check (channel in ('whatsapp','push')),
-  status text not null default 'sent' check (status in ('sent','failed')),
+-- ---------- Notifications ----------
+CREATE TABLE public.notifications (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id uuid
+    REFERENCES public.businesses(id) ON DELETE CASCADE,
+  profile_id uuid
+    REFERENCES public.profiles(id) ON DELETE CASCADE,
+  type text NOT NULL
+    CHECK (type IN ('digest','reminder','corrigendum','broadcast','otp')),
+  channel text NOT NULL
+    CHECK (channel IN ('whatsapp','push')),
+  status text NOT NULL DEFAULT 'sent'
+    CHECK (status IN ('sent','failed')),
   payload jsonb,
   error text,
-  created_at timestamptz not null default now()
-);
-create index on public.notifications (created_at desc);
-
-create table public.push_tokens (
-  token text primary key,
-  profile_id uuid not null references public.profiles(id) on delete cascade,
-  created_at timestamptz not null default now()
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 
-create table public.run_logs (
-  id bigserial primary key,
-  job text not null,
-  started_at timestamptz not null default now(),
+CREATE INDEX notifications_created_at_idx
+ON public.notifications (created_at DESC);
+
+-- ---------- Push tokens ----------
+CREATE TABLE public.push_tokens (
+  token text PRIMARY KEY,
+  profile_id uuid NOT NULL
+    REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ---------- Run logs ----------
+CREATE TABLE public.run_logs (
+  id bigserial PRIMARY KEY,
+  job text NOT NULL,
+  started_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz,
   stats jsonb,
   errors text
 );
-create index on public.run_logs (job, started_at desc);
+
+CREATE INDEX run_logs_job_started_at_idx
+ON public.run_logs (job, started_at DESC);
+
+-- ---------- Job state ----------
+CREATE TABLE public.job_state (
+  key text PRIMARY KEY,
+  value jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.job_state ENABLE ROW LEVEL SECURITY;
 
 -- =====================================================================
 -- Helper functions
 -- =====================================================================
-create or replace function public.is_admin() returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = auth.uid()
+      AND role = 'admin'
+  );
 $$;
 
-create or replace function public.can_access_business(b uuid) returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.businesses
-                 where id = b and (owner_id = auth.uid() or user_id = auth.uid()));
+CREATE OR REPLACE FUNCTION public.can_access_business(b uuid)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.businesses
+    WHERE id = b
+      AND (owner_id = auth.uid() OR user_id = auth.uid())
+  );
 $$;
 
--- Profile ka "chalu" subscription: pehle jo active hai (sabse lamba), warna sabse naya
-create or replace function public.current_subscription(p uuid)
-returns public.subscriptions
-language sql stable security definer set search_path = public as $$
-  select * from public.subscriptions where profile_id = p
-    and (p = auth.uid() or auth.uid() is null or public.is_admin())
-  order by (status in ('trialing','active','past_due','cancelled') and current_period_end > now()) desc,
-           (tier <> 'trial') desc, current_period_end desc, created_at desc
-  limit 1;
+-- Current subscription
+CREATE OR REPLACE FUNCTION public.current_subscription(p uuid)
+RETURNS public.subscriptions
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT *
+  FROM public.subscriptions
+  WHERE profile_id = p
+    AND (p = auth.uid() OR auth.uid() IS NULL OR public.is_admin())
+  ORDER BY
+    (status IN ('trialing','active','past_due','cancelled')
+      AND current_period_end > now()) DESC,
+    (tier <> 'trial') DESC,
+    current_period_end DESC,
+    created_at DESC
+  LIMIT 1;
 $$;
 
--- Kya is profile ka plan chalu hai?
-create or replace function public.has_active_access(p uuid) returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.subscriptions s where s.profile_id = p
-                 and (p = auth.uid() or auth.uid() is null or public.is_admin())
-                 and s.status in ('trialing','active','past_due','cancelled') and s.current_period_end > now());
+-- Active access
+CREATE OR REPLACE FUNCTION public.has_active_access(p uuid)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.subscriptions s
+    WHERE s.profile_id = p
+      AND (p = auth.uid() OR auth.uid() IS NULL OR public.is_admin())
+      AND s.status IN ('trialing','active','past_due','cancelled')
+      AND s.current_period_end > now()
+  );
 $$;
 
--- Jobs ka chhota state store (cursor waghaira)
-create table public.job_state (
-  key text primary key,
-  value jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-alter table public.job_state enable row level security;
-
-create or replace function public.touch_updated_at() returns trigger
-language plpgsql as $$ begin new.updated_at = now(); return new; end $$;
-
-create trigger t_tenders_upd before update on public.tenders for each row execute function public.touch_updated_at();
-create trigger t_matches_upd before update on public.matches for each row execute function public.touch_updated_at();
-create trigger t_bidseva_upd before update on public.bid_seva_requests for each row execute function public.touch_updated_at();
-create trigger t_subs_upd before update on public.subscriptions for each row execute function public.touch_updated_at();
-
--- Naya user → profile + 3 din ka trial
-create or replace function public.handle_new_user() returns trigger
-language plpgsql security definer set search_path = public as $$
-begin
-  insert into public.profiles (id, phone) values (new.id, new.phone) on conflict do nothing;
-  insert into public.subscriptions (profile_id, tier, status, current_period_end, client_limit)
-  values (new.id, 'trial', 'trialing', now() + interval '3 days', 1);
-  return new;
-end $$;
-create trigger on_auth_user_created after insert on auth.users
-for each row execute function public.handle_new_user();
-
--- Role consultant chuna to trial me 10 clients
-create or replace function public.on_role_change() returns trigger
-language plpgsql security definer set search_path = public as $$
-begin
-  if new.role = 'consultant' and old.role is distinct from 'consultant' then
-    update public.subscriptions set client_limit = greatest(client_limit, 10)
-    where profile_id = new.id and tier = 'trial';
-  end if;
-  return new;
-end $$;
-create trigger t_profile_role after update of role on public.profiles
-for each row execute function public.on_role_change();
-
--- User khud ko admin nahi bana sakta
-create or replace function public.guard_profile_role() returns trigger
-language plpgsql security definer set search_path = public as $$
-begin
-  if new.role = 'admin' and old.role is distinct from 'admin' and not public.is_admin()
-     and current_setting('request.jwt.claim.role', true) is distinct from 'service_role'
-     and auth.uid() is not null then
-    raise exception 'Admin role sirf admin de sakta hai';
-  end if;
-  return new;
-end $$;
-create trigger t_profile_guard before update of role on public.profiles
-for each row execute function public.guard_profile_role();
-
--- Client limit (plan ke hisaab se)
-create or replace function public.enforce_client_limit() returns trigger
-language plpgsql security definer set search_path = public as $$
-declare lim int; cnt int;
-begin
-  select coalesce((select max(client_limit) from public.subscriptions where profile_id = new.owner_id
-                   and status in ('trialing','active','past_due','cancelled') and current_period_end > now()), 1) into lim;
-  select count(*) into cnt from public.businesses where owner_id = new.owner_id and active;
-  if cnt >= lim and not public.is_admin() and auth.uid() is not null then
-    raise exception 'CLIENT_LIMIT: Aapke plan me % business/client tak allowed hain', lim;
-  end if;
-  return new;
-end $$;
-create trigger t_business_limit before insert on public.businesses
-for each row execute function public.enforce_client_limit();
-
--- Jobs ke liye: active businesses jinka plan chalu hai
-create or replace function public.active_businesses()
-returns setof public.businesses
-language sql stable security definer set search_path = public as $$
-  select b.* from public.businesses b where b.active and public.has_active_access(b.owner_id);
+-- Updated timestamp
+CREATE OR REPLACE FUNCTION public.touch_updated_at()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
 $$;
-revoke execute on function public.active_businesses() from public, anon, authenticated;
-grant execute on function public.active_businesses() to service_role;
 
--- App ke liye: mera chalu plan
-create or replace function public.my_subscription()
-returns public.subscriptions
-language sql stable security definer set search_path = public as $$
-  select * from public.current_subscription(auth.uid());
+-- =====================================================================
+-- Table triggers
+-- =====================================================================
+
+CREATE TRIGGER t_tenders_upd
+BEFORE UPDATE ON public.tenders
+FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+
+CREATE TRIGGER t_matches_upd
+BEFORE UPDATE ON public.matches
+FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+
+CREATE TRIGGER t_bidseva_upd
+BEFORE UPDATE ON public.bid_seva_requests
+FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+
+CREATE TRIGGER t_subs_upd
+BEFORE UPDATE ON public.subscriptions
+FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+
+-- =====================================================================
+-- Auth: new user -> profile + 3-day trial
+-- =====================================================================
+
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  INSERT INTO public.profiles (id, phone)
+  VALUES (NEW.id, NEW.phone)
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.subscriptions (
+    profile_id,
+    tier,
+    status,
+    current_period_end,
+    client_limit
+  )
+  VALUES (
+    NEW.id,
+    'trial',
+    'trialing',
+    now() + interval '3 days',
+    1
+  );
+
+  RETURN NEW;
+END;
+$$;
+
+-- Replace existing Auth trigger safely
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+
+CREATE TRIGGER on_auth_user_created
+AFTER INSERT ON auth.users
+FOR EACH ROW
+EXECUTE FUNCTION public.handle_new_user();
+
+-- =====================================================================
+-- Role change: consultant -> 10 trial clients
+-- =====================================================================
+
+CREATE OR REPLACE FUNCTION public.on_role_change()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.role = 'consultant'
+     AND OLD.role IS DISTINCT FROM 'consultant' THEN
+
+    UPDATE public.subscriptions
+    SET client_limit = greatest(client_limit, 10)
+    WHERE profile_id = NEW.id
+      AND tier = 'trial';
+
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER t_profile_role
+AFTER UPDATE OF role ON public.profiles
+FOR EACH ROW EXECUTE FUNCTION public.on_role_change();
+
+-- =====================================================================
+-- Prevent self-admin role assignment
+-- =====================================================================
+
+CREATE OR REPLACE FUNCTION public.guard_profile_role()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.role = 'admin'
+     AND OLD.role IS DISTINCT FROM 'admin'
+     AND NOT public.is_admin()
+     AND current_setting('request.jwt.claim.role', true)
+         IS DISTINCT FROM 'service_role'
+     AND auth.uid() IS NOT NULL THEN
+
+    RAISE EXCEPTION 'Admin role sirf admin de sakta hai';
+
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER t_profile_guard
+BEFORE UPDATE OF role ON public.profiles
+FOR EACH ROW EXECUTE FUNCTION public.guard_profile_role();
+
+-- =====================================================================
+-- Client limit
+-- =====================================================================
+
+CREATE OR REPLACE FUNCTION public.enforce_client_limit()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  lim int;
+  cnt int;
+BEGIN
+  SELECT coalesce(
+    (
+      SELECT max(client_limit)
+      FROM public.subscriptions
+      WHERE profile_id = NEW.owner_id
+        AND status IN ('trialing','active','past_due','cancelled')
+        AND current_period_end > now()
+    ),
+    1
+  )
+  INTO lim;
+
+  SELECT count(*)
+  INTO cnt
+  FROM public.businesses
+  WHERE owner_id = NEW.owner_id
+    AND active;
+
+  IF cnt >= lim
+     AND NOT public.is_admin()
+     AND auth.uid() IS NOT NULL THEN
+
+    RAISE EXCEPTION
+      'CLIENT_LIMIT: Aapke plan me % business/client tak allowed hain',
+      lim;
+
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER t_business_limit
+BEFORE INSERT ON public.businesses
+FOR EACH ROW EXECUTE FUNCTION public.enforce_client_limit();
+
+-- =====================================================================
+-- Active businesses for background jobs
+-- =====================================================================
+
+CREATE OR REPLACE FUNCTION public.active_businesses()
+RETURNS SETOF public.businesses
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT b.*
+  FROM public.businesses b
+  WHERE b.active
+    AND public.has_active_access(b.owner_id);
+$$;
+
+REVOKE EXECUTE
+ON FUNCTION public.active_businesses()
+FROM public, anon, authenticated;
+
+GRANT EXECUTE
+ON FUNCTION public.active_businesses()
+TO service_role;
+
+-- =====================================================================
+-- My subscription
+-- =====================================================================
+
+CREATE OR REPLACE FUNCTION public.my_subscription()
+RETURNS public.subscriptions
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT *
+  FROM public.current_subscription(auth.uid());
 $$;
 
 -- =====================================================================
 -- Row Level Security
 -- =====================================================================
-alter table public.profiles enable row level security;
-alter table public.plans enable row level security;
-alter table public.subscriptions enable row level security;
-alter table public.businesses enable row level security;
-alter table public.tenders enable row level security;
-alter table public.matches enable row level security;
-alter table public.bid_seva_requests enable row level security;
-alter table public.notifications enable row level security;
-alter table public.push_tokens enable row level security;
-alter table public.run_logs enable row level security;
 
--- profiles
-create policy p_profiles_self_sel on public.profiles for select using (id = auth.uid() or public.is_admin());
-create policy p_profiles_self_upd on public.profiles for update using (id = auth.uid() or public.is_admin());
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.businesses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.matches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bid_seva_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.push_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.run_logs ENABLE ROW LEVEL SECURITY;
 
--- plans: sab padh sakte hain, admin badal sakta hai
-create policy p_plans_read on public.plans for select using (true);
-create policy p_plans_admin on public.plans for all using (public.is_admin()) with check (public.is_admin());
+-- Profiles
+CREATE POLICY p_profiles_self_sel
+ON public.profiles
+FOR SELECT
+USING (id = auth.uid() OR public.is_admin());
 
--- subscriptions: apna padho; likhna sirf server/admin
-create policy p_subs_read on public.subscriptions for select using (profile_id = auth.uid() or public.is_admin());
-create policy p_subs_admin on public.subscriptions for all using (public.is_admin()) with check (public.is_admin());
+CREATE POLICY p_profiles_self_upd
+ON public.profiles
+FOR UPDATE
+USING (id = auth.uid() OR public.is_admin());
 
--- businesses
-create policy p_biz_read on public.businesses for select
-  using (owner_id = auth.uid() or user_id = auth.uid() or public.is_admin());
-create policy p_biz_insert on public.businesses for insert
-  with check (owner_id = auth.uid() or public.is_admin());
-create policy p_biz_update on public.businesses for update
-  using (owner_id = auth.uid() or user_id = auth.uid() or public.is_admin());
-create policy p_biz_delete on public.businesses for delete
-  using (owner_id = auth.uid() or public.is_admin());
+-- Plans
+CREATE POLICY p_plans_read
+ON public.plans
+FOR SELECT
+USING (true);
 
--- tenders: login wale padh sakte hain; admin likh sakta hai (manual tenders)
-create policy p_tenders_read on public.tenders for select using (auth.role() = 'authenticated');
-create policy p_tenders_admin on public.tenders for all using (public.is_admin()) with check (public.is_admin());
+CREATE POLICY p_plans_admin
+ON public.plans
+FOR ALL
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
 
--- matches: apne business ke; user status/feedback badal sakta hai
-create policy p_match_read on public.matches for select using (public.can_access_business(business_id) or public.is_admin());
-create policy p_match_update on public.matches for update using (public.can_access_business(business_id) or public.is_admin());
+-- Subscriptions
+CREATE POLICY p_subs_read
+ON public.subscriptions
+FOR SELECT
+USING (profile_id = auth.uid() OR public.is_admin());
 
--- bid seva
-create policy p_bs_read on public.bid_seva_requests for select using (public.can_access_business(business_id) or public.is_admin());
-create policy p_bs_insert on public.bid_seva_requests for insert
-  with check (requested_by = auth.uid() and public.can_access_business(business_id));
-create policy p_bs_admin on public.bid_seva_requests for update using (public.is_admin());
+CREATE POLICY p_subs_admin
+ON public.subscriptions
+FOR ALL
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
 
--- notifications, run logs: admin
-create policy p_notif_admin on public.notifications for select using (public.is_admin());
-create policy p_runs_admin on public.run_logs for select using (public.is_admin());
+-- Businesses
+CREATE POLICY p_biz_read
+ON public.businesses
+FOR SELECT
+USING (
+  owner_id = auth.uid()
+  OR user_id = auth.uid()
+  OR public.is_admin()
+);
 
--- push tokens: apne
-create policy p_push_own on public.push_tokens for all using (profile_id = auth.uid()) with check (profile_id = auth.uid());
+CREATE POLICY p_biz_insert
+ON public.businesses
+FOR INSERT
+WITH CHECK (owner_id = auth.uid() OR public.is_admin());
 
--- User sirf matches ke status/feedback columns badle (baaki columns lock)
-revoke update on public.matches from authenticated;
-grant update (status, feedback) on public.matches to authenticated;
--- profile me role/name/language/onboarded hi badle
-revoke update on public.profiles from authenticated;
-grant update (role, full_name, language, onboarded) on public.profiles to authenticated;
+CREATE POLICY p_biz_update
+ON public.businesses
+FOR UPDATE
+USING (
+  owner_id = auth.uid()
+  OR user_id = auth.uid()
+  OR public.is_admin()
+);
+
+CREATE POLICY p_biz_delete
+ON public.businesses
+FOR DELETE
+USING (owner_id = auth.uid() OR public.is_admin());
+
+-- Tenders
+CREATE POLICY p_tenders_read
+ON public.tenders
+FOR SELECT
+USING (auth.role() = 'authenticated');
+
+CREATE POLICY p_tenders_admin
+ON public.tenders
+FOR ALL
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
+
+-- Matches
+CREATE POLICY p_match_read
+ON public.matches
+FOR SELECT
+USING (
+  public.can_access_business(business_id)
+  OR public.is_admin()
+);
+
+CREATE POLICY p_match_update
+ON public.matches
+FOR UPDATE
+USING (
+  public.can_access_business(business_id)
+  OR public.is_admin()
+);
+
+-- Bid Seva
+CREATE POLICY p_bs_read
+ON public.bid_seva_requests
+FOR SELECT
+USING (
+  public.can_access_business(business_id)
+  OR public.is_admin()
+);
+
+CREATE POLICY p_bs_insert
+ON public.bid_seva_requests
+FOR INSERT
+WITH CHECK (
+  requested_by = auth.uid()
+  AND public.can_access_business(business_id)
+);
+
+CREATE POLICY p_bs_admin
+ON public.bid_seva_requests
+FOR UPDATE
+USING (public.is_admin());
+
+-- Notifications and run logs
+CREATE POLICY p_notif_admin
+ON public.notifications
+FOR SELECT
+USING (public.is_admin());
+
+CREATE POLICY p_runs_admin
+ON public.run_logs
+FOR SELECT
+USING (public.is_admin());
+
+-- Push tokens
+CREATE POLICY p_push_own
+ON public.push_tokens
+FOR ALL
+USING (profile_id = auth.uid())
+WITH CHECK (profile_id = auth.uid());
+
+-- =====================================================================
+-- Column-level permissions
+-- =====================================================================
+
+REVOKE UPDATE ON public.matches FROM authenticated;
+
+GRANT UPDATE (status, feedback)
+ON public.matches TO authenticated;
+
+REVOKE UPDATE ON public.profiles FROM authenticated;
+
+GRANT UPDATE (role, full_name, language, onboarded)
+ON public.profiles TO authenticated;
+
+-- =====================================================================
+-- End of TenderNinja Phase 1 schema
+-- =====================================================================
