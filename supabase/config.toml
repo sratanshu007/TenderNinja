@@ -1,0 +1,43 @@
+# TenderNinja — Supabase CLI config (supabase link ke baad project_id apne aap set hoga)
+project_id = "tenderninja"
+
+# Cron / webhook / auth-hook wale functions khud apni security check karte hain,
+# isliye inme Supabase JWT check band hai.
+[functions.fetch-tenders]
+verify_jwt = false
+[functions.enrich-tenders]
+verify_jwt = false
+[functions.match-tenders]
+verify_jwt = false
+[functions.send-digest]
+verify_jwt = false
+[functions.alerts]
+verify_jwt = false
+[functions.ai-batch]
+verify_jwt = false
+[functions.billing]
+verify_jwt = false
+[functions.billing-reminders]
+verify_jwt = false
+[functions.razorpay-webhook]
+verify_jwt = false
+[functions.send-sms-hook]
+verify_jwt = false
+
+# App/admin se call hone wale (user login zaroori)
+[functions.match-now]
+verify_jwt = true
+[functions.service-notify]
+verify_jwt = true
+[functions.broadcast]
+verify_jwt = true
+[functions.admin-billing]
+verify_jwt = true
+[functions.delete-account]
+verify_jwt = true
+
+[functions.translate]
+verify_jwt = true
+
+[functions.ui-strings]
+verify_jwt = true
