@@ -1,3 +1,4 @@
+# TenderNinja production deployment
 # TenderNinja — Supabase CLI config (supabase link ke baad project_id apne aap set hoga)
 project_id = "tenderninja"
 
