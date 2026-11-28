@@ -1,6 +1,7 @@
 """PDF download, text extraction, and tender condition parsing."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import re
@@ -26,6 +27,8 @@ class PdfExtractionResult:
     startup_exemption: Optional[bool] = None
     mse_preference: Optional[bool] = None
     required_documents: list[str] = field(default_factory=list)
+    broken_hindi_detected: bool = False
+    pdf_bytes: Optional[bytes] = field(default=None, repr=False)
 
 
 def extract_text_from_pdf_bytes(pdf_bytes: bytes) -> tuple[str, str]:
@@ -98,6 +101,19 @@ def parse_gem_pdf_text(text: str, url: str = "", content_hash: str = "") -> PdfE
     )
 
 
+def has_broken_hindi_encoding(text: str) -> bool:
+    """Detects broken Devanagari font encoding (control chars, duplicated glyphs, replacement chars)."""
+    if not text:
+        return False
+    if "\ufffd" in text:
+        return True
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f][\u0900-\u097F]|[\u0900-\u097F][\x00-\x08\x0b-\x1f\x7f]", text):
+        return True
+    if re.search(r"([\u0900-\u097F]{2,5})\1", text):
+        return True
+    return False
+
+
 def clean_pdf_text(text: str) -> str:
     """GeM PDF ke broken Devanagari control chars aur duplicate Hindi prefixes saaf karta hai."""
     no_ctrl = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]+", " ", text or "")
@@ -146,41 +162,68 @@ def build_structured_summary(res: PdfExtractionResult, title: str = "") -> str:
     return "\n".join(lines)
 
 
-def summarize_pdf_with_gemini(title: str, clean_text: str) -> Optional[str]:
-    """Google Gemini se PDF ki saaf structured summary (bullet points) banwata hai."""
-    if not settings.gemini_api_key or not clean_text.strip():
+def summarize_pdf_with_gemini(
+    title: str,
+    clean_text: str,
+    pdf_bytes: Optional[bytes] = None,
+    use_ocr_fallback: bool = False,
+) -> Optional[str]:
+    """Google Gemini (`GEMINI_PDF_MODEL` -> fallback `GEMINI_MODEL`) se Hindi/English PDF parse + OCR summary."""
+    if not settings.gemini_api_key:
         return None
+    if not clean_text.strip() and not pdf_bytes:
+        return None
+
     prompt = (
-        "Summarize this Indian government GeM tender PDF into 5-7 crisp bullet points covering: "
-        "Scope/Item, Quantity, Estimated Value/EMD, Min Turnover & Experience, MSE/Startup Relaxation, "
-        "and Key Required Documents. Keep it concise, accurate, and plain text (no markdown bold).\n\n"
-        f"Title: {title}\n\nPDF Extract:\n{clean_text[:9000]}"
+        "Extract and summarize this Indian government tender PDF (Hindi and/or English) into concise, accurate bullet points.\n"
+        "Include ONLY facts present in the document for: Tables / BOQ items & quantities, EMD & Estimated Value, "
+        "Important Dates (Publish, Closing, Opening), Eligibility Criteria (Turnover, Experience, MSE/Startup), "
+        "Technical Specifications, and Required Documents.\n"
+        "Rules: Preserve original Hindi text wherever present; do NOT translate Hindi or English, and do NOT guess missing values.\n\n"
+        f"Title: {title}"
     )
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
-    )
-    try:
-        with httpx.Client(timeout=25.0) as client:
-            res = client.post(
-                url,
-                json={
-                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 600},
-                },
-            )
-            res.raise_for_status()
-            data = res.json()
-            text = (
-                data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
-                .strip()
-            )
-            return text or None
-    except Exception:
-        return None
+
+    parts: list[dict] = [{"text": prompt}]
+    # Scanned ya broken-Hindi PDF pages ke liye native PDF bytes (OCR fallback) bhejo
+    if (use_ocr_fallback or not clean_text.strip()) and pdf_bytes and len(pdf_bytes) <= 8 * 1024 * 1024:
+        parts.append({
+            "inline_data": {
+                "mime_type": "application/pdf",
+                "data": base64.b64encode(pdf_bytes).decode("ascii"),
+            }
+        })
+    elif clean_text.strip():
+        parts[0]["text"] = f"{prompt}\n\nPDF Extract:\n{clean_text[:12000]}"
+
+    models_to_try = [settings.gemini_pdf_model]
+    if settings.gemini_model and settings.gemini_model not in models_to_try:
+        models_to_try.append(settings.gemini_model)
+
+    for model in models_to_try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={settings.gemini_api_key}"
+        try:
+            with httpx.Client(timeout=35.0) as client:
+                res = client.post(
+                    url,
+                    json={
+                        "contents": [{"role": "user", "parts": parts}],
+                        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 900},
+                    },
+                )
+                res.raise_for_status()
+                data = res.json()
+                text = (
+                    data.get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                    .strip()
+                )
+                if text:
+                    return text
+        except Exception:
+            continue
+    return None
 
 
 def download_and_parse_pdf(url: str, timeout: float | None = None) -> PdfExtractionResult:
@@ -199,4 +242,7 @@ def download_and_parse_pdf(url: str, timeout: float | None = None) -> PdfExtract
         if "pdf" not in ctype and not content.startswith(b"%PDF"):
             raise ValueError(f"URL did not return a PDF (content-type={ctype})")
     text, digest = extract_text_from_pdf_bytes(content)
-    return parse_gem_pdf_text(text, url=url, content_hash=digest)
+    parsed = parse_gem_pdf_text(text, url=url, content_hash=digest)
+    parsed.broken_hindi_detected = has_broken_hindi_encoding(text)
+    parsed.pdf_bytes = content
+    return parsed

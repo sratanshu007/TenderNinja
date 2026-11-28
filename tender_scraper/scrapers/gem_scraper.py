@@ -85,9 +85,15 @@ class GemScraper(BaseScraper):
         tender.mse_preference = res.mse_preference
         if res.required_documents:
             tender.required_documents = res.required_documents
-        if res.text:
+        if res.text or res.pdf_bytes:
             cleaned = clean_pdf_text(res.text)
-            ai_summary = summarize_pdf_with_gemini(tender.title, cleaned)
+            needs_ocr = res.broken_hindi_detected or len(cleaned.strip()) < 100
+            ai_summary = summarize_pdf_with_gemini(
+                tender.title,
+                cleaned,
+                pdf_bytes=res.pdf_bytes,
+                use_ocr_fallback=needs_ocr,
+            )
             tender.work_description = ai_summary or build_structured_summary(res, tender.title)
         return res.content_hash
 
@@ -127,6 +133,9 @@ class GemScraper(BaseScraper):
             for tender in result.tenders:
                 try:
                     self.enrich_tender_pdf(tender)
+                except ValueError:
+                    # GeM RA / non-PDF links ko error count me mat gino
+                    continue
                 except Exception as exc:
                     result.errors.append(f"GeM PDF {tender.tender_id}: {exc}")
 

@@ -42,6 +42,7 @@ class Settings:
     log_level: str = os.getenv("LOG_LEVEL", "INFO")
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    gemini_pdf_model: str = os.getenv("GEMINI_PDF_MODEL", "gemini-3.8-flash").strip()
 
 
 def setup_logging(level: str = "INFO") -> Path:

@@ -3,13 +3,15 @@ import { db } from './core.ts';
 import type { GemFields } from './gemPdf.ts';
 
 export const SUMMARY_SYS = [
-  'Tum Indian government tender documents ke expert ho. Diye gaye GeM bid document ke text se jaankari nikalo.',
-  'Sirf JSON do, jo na mile use null rakho:',
+  'Tum Indian government tender documents (Hindi aur English) ke expert ho. Diye gaye GeM bid document se jaankari nikalo.',
+  'Tables, BOQ items, EMD, Dates (Publish/Closing/Opening), Eligibility Criteria (Turnover/Experience/MSE/Startup), aur Technical Specifications extract karo.',
+  'Original Hindi text preserve karo; translate ya missing content guess mat karo — jo na mile use null rakho.',
+  'Sirf JSON do:',
   '{"est_value_rs":number|null,"emd_rs":number|null,"turnover_req_lakh":number|null,"experience_req_years":number|null,',
   '"mse_exemption":boolean|null,"startup_exemption":boolean|null,"mse_preference":boolean|null,',
   '"documents":["zaroori documents ki chhoti list"],',
-  '"summary_hi":"Hindi (Devanagari) me 4-5 chhoti lines: kya chahiye, kahan, quantity, EMD, turnover/experience shart, MSE chhoot",',
-  '"summary_en":"Same in simple English, 4-5 short lines"}',
+  '"summary_hi":"Original Hindi/bilingual concise points (BOQ, EMD, dates, eligibility, specs) bina guess kiye",',
+  '"summary_en":"Concise English points (BOQ, EMD, dates, eligibility, specs) without guessing missing values"}',
 ].join('\n');
 
 export const summaryUser = (title: string, text: string) => `TITLE: ${title}\n\nDOCUMENT:\n${text.slice(0, 9000)}`;

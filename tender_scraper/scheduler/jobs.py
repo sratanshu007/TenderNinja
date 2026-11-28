@@ -14,6 +14,7 @@ from config.settings import BASE_DIR, settings
 from database.connection import get_db
 from database.models import ScrapeJob, ScrapeLog, Tender, TenderSource
 from database.supabase_sync import SupabaseAppBridge
+from extraction.pdf_parser import clean_pdf_text
 from scrapers.base_scraper import BaseScraper
 from scrapers.gem_scraper import GemScraper
 from scrapers.up_tender_scraper import UpTenderScraper
@@ -114,6 +115,33 @@ def run_portal_scrape(
         return stats
 
 
+def _clean_summary(r: Tender) -> str | None:
+    """Purane broken PDF text ko saaf karke readable summary banata hai."""
+    raw = r.work_description or ""
+    if raw and not any(ord(c) < 32 and c not in "\n\t" for c in raw) and "बडबड" not in raw:
+        return raw
+    lines = [f"• Item: {r.title}"]
+    if r.estimated_value is not None:
+        lines.append(f"• Estimated Value: ₹{r.estimated_value:,.0f}")
+    if r.emd_amount is not None:
+        lines.append(f"• EMD Amount: ₹{r.emd_amount:,.0f}")
+    if r.turnover_req_lakh is not None:
+        lines.append(f"• Min Annual Turnover: ₹{r.turnover_req_lakh:g} Lakh")
+    if r.experience_req_years is not None:
+        lines.append(f"• Past Experience Required: {r.experience_req_years:g} Year(s)")
+    if r.mse_exemption is not None:
+        lines.append(f"• MSE Exemption: {'Yes' if r.mse_exemption else 'No'}")
+    if r.startup_exemption is not None:
+        lines.append(f"• Startup Exemption: {'Yes' if r.startup_exemption else 'No'}")
+    if r.required_documents:
+        lines.append(f"• Required Documents: {', '.join(r.required_documents[:8])}")
+    if len(lines) == 1 and raw:
+        cleaned = clean_pdf_text(raw)
+        if cleaned:
+            lines.append(" ".join(cleaned.splitlines()[:6])[:600])
+    return "\n".join(lines)
+
+
 def export_latest_json(db, limit: int = 200) -> Path:
     """Exports latest scraped tenders to latest_tenders.json for local app preview."""
     rows = db.query(Tender).order_by(Tender.collected_at.desc()).limit(limit).all()
@@ -139,8 +167,8 @@ def export_latest_json(db, limit: int = 200) -> Path:
             "startup_exemption": r.startup_exemption,
             "mse_preference": r.mse_preference,
             "link": r.notice_url,
-            "summary_hi": r.work_description,
-            "summary_en": r.work_description,
+            "summary_hi": _clean_summary(r),
+            "summary_en": _clean_summary(r),
             "documents": r.required_documents or [],
             "keywords_hit": r.keywords_hit or [],
         }

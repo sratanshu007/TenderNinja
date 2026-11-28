@@ -31,7 +31,12 @@ Deno.serve(async (req) => {
         } else {
           let ai: Record<string, unknown> = {};
           try {
-            ai = await aiJson(SUMMARY_SYS, summaryUser(t.title, text), 1200, env('GEMINI_SUMMARY_MODEL', env('GEMINI_MODEL', 'gemini-2.5-flash')));
+            const pdfModel = env('GEMINI_PDF_MODEL', 'gemini-3.8-flash');
+            try {
+              ai = await aiJson(SUMMARY_SYS, summaryUser(t.title, text), 1200, pdfModel);
+            } catch {
+              ai = await aiJson(SUMMARY_SYS, summaryUser(t.title, text), 1200, env('GEMINI_SUMMARY_MODEL', env('GEMINI_MODEL', 'gemini-2.5-flash')));
+            }
           } catch (e) {
             errors.push(`AI ${t.id}: ${(e as Error).message}`);
           }

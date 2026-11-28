@@ -247,6 +247,22 @@ def test_keyword_and_eligibility_matching():
     assert m is not None
     assert m["verdict"] == "eligible"
     assert m["score"] >= 80
-
     excluded_tender = {**good_tender, "title": "Steel Almirah and Toner Cartridge"}
     assert SupabaseAppBridge.evaluate_match(biz, excluded_tender) is None
+
+
+def test_broken_hindi_detection_and_clean_summary():
+    from extraction.pdf_parser import build_structured_summary, clean_pdf_text, has_broken_hindi_encoding, parse_gem_pdf_text
+
+    broken = "\x01बड\x01बड ववरणववरण//Bid Details\nमं ालयमं ालय//Ministry/State Name Ministry Of Defence"
+    assert has_broken_hindi_encoding(broken) is True
+    cleaned = clean_pdf_text(broken)
+    assert "बडबड" not in cleaned
+    assert "Bid Details" in cleaned
+    assert "Ministry Of Defence" in cleaned
+
+    parsed = parse_gem_pdf_text("Estimated Bid Value: 500000\nEMD Amount: 10000\nMSE Exemption: Yes")
+    summary = build_structured_summary(parsed, title="Steel Almirah")
+    assert "Steel Almirah" in summary
+    assert "500,000" in summary
+    assert "10,000" in summary
