@@ -9,7 +9,8 @@
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
     "android": {
-      "package": "in.tenderninja.app",
+      "package": "com.tenderninja.app",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B1530"
@@ -28,7 +29,7 @@
       "allowBackup": false
     },
     "ios": {
-      "bundleIdentifier": "in.tenderninja.app",
+      "bundleIdentifier": "com.tenderninja.app",
       "supportsTablet": false
     },
     "plugins": [

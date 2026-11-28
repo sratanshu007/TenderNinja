@@ -15,7 +15,7 @@ const NAV = [
   ['/admin/payments', 'Payments & autopay'],
   ['/admin/plans', 'Plans & limits'],
   ['/admin/settings', 'App settings'],
-  ['/admin/broadcast', 'WhatsApp broadcast'],
+  ['/admin/broadcast', 'Push broadcast'],
   ['/admin/runs', 'Jobs & errors'],
 ] as const;
 

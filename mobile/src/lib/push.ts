@@ -13,9 +13,9 @@ Notifications.setNotificationHandler({
   }),
 });
 
-/** Push permission lo aur token Supabase me save karo. true = chalu */
+/** Push permission lo aur Expo/FCM token Supabase me save karo. true = chalu */
 export async function registerPush(profileId: string): Promise<boolean> {
-  if (!Device.isDevice) return false;
+  if (!Device.isDevice || profileId === 'dev-user-id') return false;
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('tenders', {
       name: 'Tenders',
@@ -25,9 +25,18 @@ export async function registerPush(profileId: string): Promise<boolean> {
   let { status } = await Notifications.getPermissionsAsync();
   if (status !== 'granted') status = (await Notifications.requestPermissionsAsync()).status;
   if (status !== 'granted') return false;
-  const projectId = Constants.expoConfig?.extra?.eas?.projectId as string | undefined;
+
+  const rawId = Constants.expoConfig?.extra?.eas?.projectId as string | undefined;
+  const projectId = rawId && !rawId.startsWith('YAHAN_') ? rawId : undefined;
   try {
-    const token = (await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined)).data;
+    let token = '';
+    if (projectId) {
+      token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+    } else {
+      // Native FCM device token (Android)
+      token = String((await Notifications.getDevicePushTokenAsync()).data ?? '');
+    }
+    if (!token) return false;
     await supabase.from('push_tokens').upsert({ token, profile_id: profileId });
     return true;
   } catch {

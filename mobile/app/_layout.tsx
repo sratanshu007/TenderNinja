@@ -28,6 +28,8 @@ function useNotificationRouting() {
       const data = r.notification.request.content.data as { screen?: string; match_id?: string };
       if (data?.screen === 'tender' && data.match_id) router.push(`/tender/${data.match_id}`);
       else if (data?.screen === 'documents') router.push('/documents');
+      else if (data?.screen === 'plans') router.push('/(tabs)/plans');
+      else if (data?.screen === 'services') router.push('/(tabs)/services');
       else router.push('/');
     });
     return () => sub.remove();
@@ -38,7 +40,7 @@ function useNotificationRouting() {
 function AppGate({ children }: { children: React.ReactNode }) {
   const { settings, t } = useSession();
   const current = Constants.expoConfig?.version ?? '0.0.0';
-  const pkg = Constants.expoConfig?.android?.package ?? 'in.tenderninja.app';
+  const pkg = Constants.expoConfig?.android?.package ?? 'com.tenderninja.app';
   if (versionLess(current, settings.min_app_version || '0.0.0')) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14, backgroundColor: colors.bg }}>

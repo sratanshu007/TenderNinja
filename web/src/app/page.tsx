@@ -41,7 +41,7 @@ export default async function Home() {
         <h1>Sirf wahi tender jo aap bhar sakte ho.<br />Roz subah, WhatsApp pe, Hindi me.</h1>
         <p>TenderNinja MSME, suppliers aur contractors ke liye GeM aur UP e-Tender assistant hai, jisme budget filter, eligibility check aur Hindi summary hai. CA aur GeM consultants ke liye multi-client account bhi hai.</p>
         <div className="row">
-          <a className="btn saffron" href="https://play.google.com/store/apps/details?id=in.tenderninja.app">Play Store se app download karein</a>
+          <a className="btn saffron" href="https://play.google.com/store/apps/details?id=com.tenderninja.app">Play Store se app download karein</a>
           <span className="sub">Pehle 3 din free. Koi card nahi chahiye.</span>
         </div>
       </section>
