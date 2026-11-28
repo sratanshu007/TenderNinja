@@ -40,6 +40,8 @@ class Settings:
     full_refresh_hour_ist: int = int(os.getenv("FULL_REFRESH_HOUR_IST", "6"))
     full_refresh_minute_ist: int = int(os.getenv("FULL_REFRESH_MINUTE_IST", "30"))
     log_level: str = os.getenv("LOG_LEVEL", "INFO")
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
 
 
 def setup_logging(level: str = "INFO") -> Path:

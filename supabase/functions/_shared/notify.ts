@@ -135,7 +135,7 @@ export async function logNotification(row: {
   business_id?: string | null;
   profile_id?: string | null;
   type: string;
-  channel: 'whatsapp' | 'push';
+  channel: 'sms' | 'push' | 'whatsapp';
   ok: boolean;
   payload?: unknown;
   error?: string;

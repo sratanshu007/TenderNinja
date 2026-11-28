@@ -141,7 +141,7 @@ export async function matchBusiness(biz: Business, opts: { sinceDays?: number; m
     let results: Record<string, { verdict?: string; score?: number; reason_hi?: string; reason_en?: string }> = {};
     try {
       const out = await aiJson<{ results: { id: string; verdict?: string; score?: number; reason_hi?: string; reason_en?: string }[] }>(
-        SYS, { customer_profile: profile, tenders: items }, 3000, env('OPENAI_MATCH_MODEL', env('OPENAI_MODEL', 'gpt-4o-mini')));
+        SYS, { customer_profile: profile, tenders: items }, 3000, env('GEMINI_MATCH_MODEL', env('GEMINI_MODEL', 'gemini-2.5-flash')));
       for (const r of out.results ?? []) results[String(r.id)] = r;
     } catch (_e) {
       results = {};

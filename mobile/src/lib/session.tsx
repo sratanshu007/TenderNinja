@@ -28,7 +28,6 @@ interface Ctx {
 const SessionCtx = createContext<Ctx | null>(null);
 const ACTIVE_KEY = 'ts.activeBusiness';
 const DEFAULT_SETTINGS: AppSettings = {
-  support_whatsapp: process.env.EXPO_PUBLIC_SUPPORT_WHATSAPP || '',
   web_base_url: process.env.EXPO_PUBLIC_WEB_BASE_URL || 'https://tenderninja.in',
   min_app_version: '0.0.0',
   maintenance_message: null,

@@ -155,9 +155,12 @@ const TEST_MATCHES: Match[] = [
 /** Feed (plan restrictions server pe lagti hain: summary/score plan me na ho to null aata hai) */
 export async function fetchFeed(businessId: string, statuses: string[] | null = null) {
   if (businessId === 'dev-biz-1') {
+    const raw = await AsyncStorage.getItem(`ts.devMatches.${businessId}`);
+    const liveSaved: Match[] = raw ? (JSON.parse(raw) as Match[]) : [];
+    const baseList = liveSaved.length ? [...liveSaved, ...TEST_MATCHES] : TEST_MATCHES;
     const items = statuses
-      ? TEST_MATCHES.filter((m) => statuses.includes(m.status))
-      : TEST_MATCHES.filter((m) => m.status !== 'skipped');
+      ? baseList.filter((m) => statuses.includes(m.status))
+      : baseList.filter((m) => m.status !== 'skipped');
     return { features: { active: true, tier: 'trial', summary: true, score: true, corrigendum: true } as Features, items };
   }
   if (businessId.startsWith('dev-biz-')) {
@@ -172,25 +175,137 @@ export async function fetchFeed(businessId: string, statuses: string[] | null = 
   return { features: d.features ?? null, items: d.items ?? [] };
 }
 
+const GEM_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+const firstStr = (v: unknown) => {
+  const x = Array.isArray(v) ? v[0] : v;
+  return x == null ? null : String(x).trim() || null;
+};
+
+/** Jab local :3000 web server band ho, tab phone se seedha GeM BidPlus se live tenders fetch karo */
+async function fetchLiveGemDirect(biz: Business): Promise<Match[]> {
+  const kws = (biz.keywords ?? []).map((k) => k.trim()).filter(Boolean).slice(0, 3);
+  if (!kws.length) return [];
+
+  const initRes = await fetch('https://bidplus.gem.gov.in/all-bids', {
+    headers: { 'User-Agent': GEM_UA },
+    credentials: 'include',
+  });
+  const html = await initRes.text();
+  const rawCookie = initRes.headers.get('set-cookie') || '';
+  const csrf =
+    (html.match(/name=["']csrf_bd_gem_nk["'][^>]*value=["']([^"']+)/i) ||
+      html.match(/value=["']([^"']+)["'][^>]*name=["']csrf_bd_gem_nk/i) || [])[1] ||
+    (rawCookie.match(/csrf_gem_cookie=([^;]+)/) || [])[1] ||
+    '';
+  if (!csrf) return [];
+
+  const exclude = (biz.exclude_words ?? []).map((w) => w.trim().toLowerCase()).filter(Boolean);
+  const out: Match[] = [];
+  const seen = new Set<string>();
+
+  for (const kw of kws) {
+    const payload = {
+      page: 1,
+      param: { searchBid: kw, searchType: 'fullText' },
+      filter: { bidStatusType: 'ongoing_bids', byType: 'all', highBidValue: '', byEndDate: { from: '', to: '' }, sort: 'Bid-Start-Date-Latest' },
+    };
+    const body = 'payload=' + encodeURIComponent(JSON.stringify(payload)) + '&csrf_bd_gem_nk=' + encodeURIComponent(csrf);
+    const res = await fetch('https://bidplus.gem.gov.in/all-bids-data', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'User-Agent': GEM_UA,
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+        Referer: 'https://bidplus.gem.gov.in/all-bids',
+      },
+      body,
+    });
+    if (!res.ok) continue;
+    const json = await res.json();
+    const docs: Record<string, unknown>[] = json?.response?.response?.docs ?? [];
+    for (const d of docs) {
+      const bidId = firstStr(d.b_id);
+      const bidNo = firstStr(d.b_bid_number);
+      if (!bidNo || seen.has(bidNo)) continue;
+      const title = firstStr(d.b_category_name) || bidNo;
+      const hay = `${title} ${firstStr(d.ba_official_details_deptName) ?? ''} ${firstStr(d.ba_official_details_orgName) ?? ''}`.toLowerCase();
+      if (exclude.some((w) => hay.includes(w))) continue;
+
+      seen.add(bidNo);
+      const uncertain = biz.max_value_lakh != null;
+      out.push({
+        id: `live-${bidId || bidNo}`,
+        business_id: biz.id,
+        verdict: uncertain ? 'maybe' : 'eligible',
+        score: uncertain ? 68 : 82,
+        reason_hi: `आपके कीवर्ड "${kw}" से मैच करता है।`,
+        reason_en: `Matches your keyword "${kw}".`,
+        status: 'new',
+        feedback: 0,
+        created_at: new Date().toISOString(),
+        tenders: {
+          id: bidId || bidNo,
+          source: 'GEM',
+          external_id: bidNo,
+          title,
+          ministry: firstStr(d.ba_official_details_minName),
+          department: firstStr(d.ba_official_details_deptName),
+          organisation: firstStr(d.ba_official_details_orgName),
+          location: null,
+          quantity: firstStr(d.b_total_quantity),
+          end_date: firstStr(d.final_end_date_sort),
+          prev_end_date: null,
+          corrigendum_at: null,
+          est_value: null,
+          emd: null,
+          turnover_req_lakh: null,
+          experience_req_years: null,
+          mse_exemption: null,
+          startup_exemption: null,
+          mse_preference: null,
+          link: bidId ? `https://bidplus.gem.gov.in/showbidDocument/${bidId}` : 'https://bidplus.gem.gov.in/all-bids',
+          summary_hi: null,
+          summary_en: null,
+          documents: [],
+        },
+      });
+    }
+  }
+  return out.slice(0, 50);
+}
+
 export async function findLiveDevMatches(biz: Business, fallbackWebUrl: string): Promise<Match[]> {
   const host = Constants.expoConfig?.hostUri?.split(':')[0];
   const base = host ? `http://${host}:3000` : fallbackWebUrl.replace(/\/$/, '');
-  const res = await fetch(`${base}/api/tenders/match`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      business_id: biz.id,
-      keywords: biz.keywords,
-      exclude_words: biz.exclude_words,
-      sources: biz.sources,
-      max_value_lakh: biz.max_value_lakh,
-    }),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = (await res.json()) as { items?: Match[] };
-  const items = data.items ?? [];
-  await AsyncStorage.setItem(`ts.devMatches.${biz.id}`, JSON.stringify(items));
-  return items;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), host ? 4000 : 12000);
+  try {
+    const res = await fetch(`${base}/api/tenders/match`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        business_id: biz.id,
+        keywords: biz.keywords,
+        exclude_words: biz.exclude_words,
+        sources: biz.sources,
+        max_value_lakh: biz.max_value_lakh,
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as { items?: Match[] };
+    const items = data.items ?? [];
+    await AsyncStorage.setItem(`ts.devMatches.${biz.id}`, JSON.stringify(items));
+    return items;
+  } catch {
+    // Agar :3000 local server band ho to phone se seedha GeM BidPlus par search karo
+    const direct = await fetchLiveGemDirect(biz);
+    await AsyncStorage.setItem(`ts.devMatches.${biz.id}`, JSON.stringify(direct));
+    return direct;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchMatch(id: string) {

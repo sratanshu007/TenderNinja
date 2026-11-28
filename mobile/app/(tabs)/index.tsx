@@ -52,31 +52,35 @@ export default function Feed() {
     if (!active) return;
     setFinding(true);
     try {
-      if (active.id.startsWith('dev-biz-') && active.id !== 'dev-biz-1') {
+      if (active.id.startsWith('dev-biz-')) {
         await findLiveDevMatches(active, settings.web_base_url);
         await load();
         return;
       }
-      if (active.id === 'dev-biz-1') {
-        await load();
-        return;
-      }
-      const { error } = await supabase.functions.invoke('match-now', { body: { business_id: active.id } });
+      const { data, error } = await supabase.functions.invoke('match-now', { body: { business_id: active.id } });
       if (error) {
         const msg = await fnError(error);
         if (msg === 'PLAN_EXPIRED') {
           Alert.alert(t('error'), t('planExpired'));
           return;
         }
-        // Agar match-now Edge Function abhi deploy nahi hui hai, to feed refresh karo
-        if (msg.toLowerCase().includes('not found') || msg.includes('404')) {
+        // Agar match-now Edge Function deploy nahi hai, to local/web live GeM matcher se try karo
+        if (msg.toLowerCase().includes('not found') || msg.includes('404') || msg.toLowerCase().includes('failed to send')) {
+          await findLiveDevMatches(active, settings.web_base_url).catch(() => null);
           await load();
           return;
         }
         Alert.alert(t('error'), msg);
         return;
       }
+      if (data?.skipped) {
+        // Cooldown ke bawajood feed refresh karo
+        await load();
+        return;
+      }
       await load();
+    } catch (e) {
+      Alert.alert(t('error'), (e as Error)?.message || t('error'));
     } finally {
       setFinding(false);
     }

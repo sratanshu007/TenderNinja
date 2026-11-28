@@ -31,7 +31,7 @@ Deno.serve(async (req) => {
         } else {
           let ai: Record<string, unknown> = {};
           try {
-            ai = await aiJson(SUMMARY_SYS, summaryUser(t.title, text), 1200, env('OPENAI_SUMMARY_MODEL', env('OPENAI_MODEL', 'gpt-4o-mini')));
+            ai = await aiJson(SUMMARY_SYS, summaryUser(t.title, text), 1200, env('GEMINI_SUMMARY_MODEL', env('GEMINI_MODEL', 'gemini-2.5-flash')));
           } catch (e) {
             errors.push(`AI ${t.id}: ${(e as Error).message}`);
           }

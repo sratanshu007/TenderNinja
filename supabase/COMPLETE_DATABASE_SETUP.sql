@@ -151,7 +151,7 @@ create table public.notifications (
   business_id uuid references public.businesses(id) on delete cascade,
   profile_id uuid references public.profiles(id) on delete cascade,
   type text not null check (type in ('digest','reminder','corrigendum','broadcast','otp')),
-  channel text not null check (channel in ('whatsapp','push')),
+  channel text not null check (channel in ('sms','push')),
   status text not null default 'sent' check (status in ('sent','failed')),
   payload jsonb,
   error text,
@@ -345,8 +345,10 @@ create policy p_bs_insert on public.bid_seva_requests for insert
   with check (requested_by = auth.uid() and public.can_access_business(business_id));
 create policy p_bs_admin on public.bid_seva_requests for update using (public.is_admin());
 
--- notifications, run logs: admin
-create policy p_notif_admin on public.notifications for select using (public.is_admin());
+-- notifications (in-app notification centre + admin), run logs (admin)
+create policy p_notif_read on public.notifications for select
+  using (profile_id = auth.uid() or public.can_access_business(business_id) or public.is_admin());
+grant select on public.notifications to authenticated;
 create policy p_runs_admin on public.run_logs for select using (public.is_admin());
 
 -- push tokens: apne
@@ -444,7 +446,6 @@ insert into public.app_settings (key, value, is_public) values
   ('trial_days', '3', false),
   ('trial_features', '{"keyword_limit": 3, "summary": true, "score": true, "corrigendum": true}', false),
   ('gst_percent', '18', true),
-  ('support_whatsapp', '"919250119045"', true),
   ('web_base_url', '"https://tenderninja.in"', true),
   ('min_app_version', '"1.0.0"', true),
   ('maintenance_message', 'null', true),
@@ -647,7 +648,7 @@ begin
   return jsonb_build_object('features', f, 'item', public._match_json(m, t, f));
 end $$;
 
--- ---------- 8. Pay links (WhatsApp se jaane wale, bina login ke payment) ----------
+-- ---------- 8. Pay links (bina login ke payment link) ----------
 create table if not exists public.pay_links (
   token uuid primary key default gen_random_uuid(),
   profile_id uuid not null references public.profiles(id) on delete cascade,
@@ -1015,8 +1016,8 @@ create policy docs_delete on storage.objects for delete to authenticated
 -- Plans (price GST ke bina). Razorpay plan ID baad me admin panel se daalein.
 insert into public.plans (code, tier, name_hi, name_en, price_inr, billing, client_limit, sort, features_hi, features_en) values
 ('basic_m','basic','बेसिक','Basic',299,'monthly',1,1,
-  array['रोज़ मैच किए गए टेंडर (WhatsApp + ऐप)','बजट फ़िल्टर','एलिजिबिलिटी चेक','डेडलाइन रिमाइंडर'],
-  array['Daily matched tenders (WhatsApp + app)','Budget filter','Eligibility check','Deadline reminders']),
+  array['रोज़ मैच किए गए टेंडर (Push + ऐप)','बजट फ़िल्टर','एलिजिबिलिटी चेक','डेडलाइन रिमाइंडर'],
+  array['Daily matched tenders (Push + app)','Budget filter','Eligibility check','Deadline reminders']),
 ('basic_y','basic','बेसिक (सालाना)','Basic (Yearly)',2999,'yearly',1,2,
   array['बेसिक के सारे फ़ीचर','2 महीने मुफ़्त'],
   array['All Basic features','2 months free']),
@@ -1027,8 +1028,8 @@ insert into public.plans (code, tier, name_hi, name_en, price_inr, billing, clie
   array['प्रो के सारे फ़ीचर','2 महीने मुफ़्त'],
   array['All Pro features','2 months free']),
 ('consultant_m','consultant','कंसल्टेंट','Consultant',1999,'monthly',10,5,
-  array['10 क्लाइंट तक','हर क्लाइंट के लिए प्रो फ़ीचर','क्लाइंट को WhatsApp पर टेंडर भेजें'],
-  array['Up to 10 clients','Pro features for every client','Forward tenders to clients on WhatsApp']),
+  array['10 क्लाइंट तक','हर क्लाइंट के लिए प्रो फ़ीचर','क्लाइंट को ऐप में टेंडर अपडेट भेजें'],
+  array['Up to 10 clients','Pro features for every client','Share tender updates with clients in-app']),
 ('consultant_plus_m','consultant_plus','कंसल्टेंट प्लस','Consultant Plus',3999,'monthly',30,6,
   array['30 क्लाइंट तक','कंसल्टेंट के सारे फ़ीचर'],
   array['Up to 30 clients','All Consultant features'])

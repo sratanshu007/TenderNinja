@@ -98,6 +98,91 @@ def parse_gem_pdf_text(text: str, url: str = "", content_hash: str = "") -> PdfE
     )
 
 
+def clean_pdf_text(text: str) -> str:
+    """GeM PDF ke broken Devanagari control chars aur duplicate Hindi prefixes saaf karta hai."""
+    no_ctrl = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]+", " ", text or "")
+    cleaned_lines: list[str] = []
+    for raw_line in no_ctrl.splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if not line:
+            continue
+        # Bilingual GeM headings me "/" se pehle wala broken Hindi hissa hatao
+        if "/" in line and re.search(r"[\u0900-\u097F]", line.split("/", 1)[0]):
+            after = line.split("/", 1)[1].lstrip("/ ").strip()
+            if after and re.search(r"[A-Za-z0-9]", after):
+                line = after
+        # Agar poori line sirf broken Devanagari + symbols hai (bina English/number ke), skip karo
+        if re.search(r"[\u0900-\u097F]", line) and not re.search(r"[A-Za-z]{2,}", line):
+            continue
+        cleaned_lines.append(line)
+    return "\n".join(cleaned_lines)
+
+
+def build_structured_summary(res: PdfExtractionResult, title: str = "") -> str:
+    """Gemini key na hone par bhi parsed PDF fields se saaf bullet summary banata hai."""
+    lines: list[str] = []
+    if title:
+        lines.append(f"• Item: {title.strip()}")
+    if res.est_value is not None:
+        lines.append(f"• Estimated Value: ₹{res.est_value:,.0f}")
+    if res.emd is not None:
+        lines.append(f"• EMD Amount: ₹{res.emd:,.0f}")
+    if res.turnover_req_lakh is not None:
+        lines.append(f"• Min Annual Turnover: ₹{res.turnover_req_lakh:g} Lakh")
+    if res.experience_req_years is not None:
+        lines.append(f"• Past Experience Required: {res.experience_req_years:g} Year(s)")
+    if res.mse_exemption is not None:
+        lines.append(f"• MSE Exemption: {'Yes' if res.mse_exemption else 'No'}")
+    if res.startup_exemption is not None:
+        lines.append(f"• Startup Exemption: {'Yes' if res.startup_exemption else 'No'}")
+    if res.mse_preference is not None:
+        lines.append(f"• MSE Purchase Preference: {'Yes' if res.mse_preference else 'No'}")
+    if res.required_documents:
+        lines.append(f"• Required Documents: {', '.join(res.required_documents[:8])}")
+    if len(lines) <= 1 and res.text:
+        snippet = " ".join(clean_pdf_text(res.text).splitlines()[:8])
+        if snippet:
+            lines.append(snippet[:600])
+    return "\n".join(lines)
+
+
+def summarize_pdf_with_gemini(title: str, clean_text: str) -> Optional[str]:
+    """Google Gemini se PDF ki saaf structured summary (bullet points) banwata hai."""
+    if not settings.gemini_api_key or not clean_text.strip():
+        return None
+    prompt = (
+        "Summarize this Indian government GeM tender PDF into 5-7 crisp bullet points covering: "
+        "Scope/Item, Quantity, Estimated Value/EMD, Min Turnover & Experience, MSE/Startup Relaxation, "
+        "and Key Required Documents. Keep it concise, accurate, and plain text (no markdown bold).\n\n"
+        f"Title: {title}\n\nPDF Extract:\n{clean_text[:9000]}"
+    )
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
+    )
+    try:
+        with httpx.Client(timeout=25.0) as client:
+            res = client.post(
+                url,
+                json={
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 600},
+                },
+            )
+            res.raise_for_status()
+            data = res.json()
+            text = (
+                data.get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "")
+                .strip()
+            )
+            return text or None
+    except Exception:
+        return None
+
+
 def download_and_parse_pdf(url: str, timeout: float | None = None) -> PdfExtractionResult:
     """Downloads a publicly accessible PDF (no auth/CAPTCHA bypass) and extracts text & fields."""
     with httpx.Client(

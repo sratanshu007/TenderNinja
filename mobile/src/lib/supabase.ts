@@ -190,7 +190,6 @@ export interface Features {
 }
 
 export interface AppSettings {
-  support_whatsapp: string;
   web_base_url: string;
   min_app_version: string;
   maintenance_message: string | null;

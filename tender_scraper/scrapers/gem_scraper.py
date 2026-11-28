@@ -6,7 +6,12 @@ import re
 from typing import Optional
 
 from config.settings import settings
-from extraction.pdf_parser import download_and_parse_pdf
+from extraction.pdf_parser import (
+    build_structured_summary,
+    clean_pdf_text,
+    download_and_parse_pdf,
+    summarize_pdf_with_gemini,
+)
 from extraction.tender_parser import ParsedTender, parse_gem_doc
 from scrapers.base_scraper import BaseScraper, PortalAccessBlocked, ScrapeResult
 
@@ -81,7 +86,9 @@ class GemScraper(BaseScraper):
         if res.required_documents:
             tender.required_documents = res.required_documents
         if res.text:
-            tender.work_description = res.text[:2500]
+            cleaned = clean_pdf_text(res.text)
+            ai_summary = summarize_pdf_with_gemini(tender.title, cleaned)
+            tender.work_description = ai_summary or build_structured_summary(res, tender.title)
         return res.content_hash
 
     def scrape(self, keywords: list[str] | None = None, enrich_pdfs: bool = True) -> ScrapeResult:

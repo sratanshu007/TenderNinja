@@ -125,7 +125,7 @@ export default function Profile() {
             if (!ok) Linking.openSettings();
           }}
         />
-        <Item icon="help-circle-outline" label={t('support')} right="support@tenderninja.in" onPress={() => setSupportOpen(true)} />
+        <Item icon="help-circle-outline" label={t('support')} onPress={() => setSupportOpen(true)} />
       </Card>
 
       <Card style={{ paddingVertical: 4 }}>

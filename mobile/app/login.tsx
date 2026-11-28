@@ -113,7 +113,7 @@ export default function Login() {
                 autoFocus
               />
             </View>
-            <Button title={t('sendOtp')} onPress={send} disabled={!valid || demoLoading} loading={loading} variant="saffron" icon="logo-whatsapp" />
+            <Button title={t('sendOtp')} onPress={send} disabled={!valid || demoLoading} loading={loading} variant="saffron" icon="chatbubble-ellipses-outline" />
             <Button title={t('demoLogin')} onPress={demoLogin} disabled={loading} loading={demoLoading} variant="secondary" icon="flash-outline" />
             <Text style={[font.tiny, { textAlign: 'center' }]}>
               {t('agreeNote')}:{' '}

@@ -13,7 +13,7 @@ Deno.serve(async (req) => {
   if (!biz || (biz.owner_id !== u.user.id && biz.user_id !== u.user.id)) return json({ error: 'access nahi' }, 403);
   const { data: access } = await db.rpc('has_active_access', { p: biz.owner_id });
   if (!access) return json({ error: 'PLAN_EXPIRED' }, 402);
-  if (biz.last_matched_at && Date.now() - new Date(biz.last_matched_at).getTime() < 5 * 60e3) {
+  if (biz.last_matched_at && Date.now() - new Date(biz.last_matched_at).getTime() < 30e3) {
     return json({ ok: true, skipped: 'abhi-abhi match hua hai' });
   }
   try {
