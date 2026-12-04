@@ -168,7 +168,7 @@ export function validatePdfBuffer(buf: Buffer, contentType: string, url: string)
 async function downloadGemPdf(id: string): Promise<{ buffer: Buffer; url: string }> {
   const url = `https://bidplus.gem.gov.in/showbidDocument/${id}`;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 30000);
+  const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
     const res = await fetch(url, { headers: { 'User-Agent': GEM_UA }, signal: ctrl.signal });
     if (!res.ok) {
@@ -178,6 +178,11 @@ async function downloadGemPdf(id: string): Promise<{ buffer: Buffer; url: string
     const buf = Buffer.from(await res.arrayBuffer());
     validatePdfBuffer(buf, ctype, url);
     return { buffer: buf, url };
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw new PdfHttpError(504, `GeM bid document ${id} timed out from server — open bid PDF directly on GeM.`);
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -237,7 +242,10 @@ export async function defaultLookupGemParent(externalId: string): Promise<{
   parentBidId: string | null;
   parentBidNumber: string | null;
 }> {
-  const initRes = await fetch('https://bidplus.gem.gov.in/all-bids', { headers: { 'User-Agent': GEM_UA } });
+  const initRes = await fetch('https://bidplus.gem.gov.in/all-bids', {
+    headers: { 'User-Agent': GEM_UA },
+    signal: AbortSignal.timeout(5000),
+  });
   const html = await initRes.text();
   const cookies = (initRes.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ');
   const csrf =
@@ -263,6 +271,7 @@ export async function defaultLookupGemParent(externalId: string): Promise<{
       Cookie: cookies,
     },
     body,
+    signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) return { bidId: null, parentBidId: null, parentBidNumber: null };
   const data = (await res.json()) as { response?: { response?: { docs?: Record<string, unknown>[] } } };
@@ -406,12 +415,15 @@ export async function defaultRunPythonParser(opts: {
       await rm(dir, { recursive: true, force: true }).catch(() => null);
     }
   } else {
+    if (downloadError instanceof PdfHttpError && (downloadError.statusCode === 422 || downloadError.statusCode === 504)) {
+      throw downloadError;
+    }
     const dir = await mkdtemp(path.join(os.tmpdir(), 'tn-bid-'));
     const saved = path.join(dir, 'bid.pdf');
     const args = ['--url', opts.url, '--save-to', saved];
     if (opts.fallbackUrl) args.push('--fallback-url', opts.fallbackUrl);
     try {
-      reader = await runBidReader(args, 120000);
+      reader = await runBidReader(args, 12000);
       const usedId = (reader.source_url || '').match(/showbidDocument\/(\d+)/)?.[1];
       if (reader.ok && usedId) {
         const buf = await readFile(saved).catch(() => null);
@@ -682,6 +694,9 @@ export async function getOrParseTenderDetails(
       metaJson,
     });
   } catch (err) {
+    if (err instanceof PdfHttpError) {
+      throw err;
+    }
     const msg = (err as Error).message || 'PDF parsing failed';
     if (/0 bytes|Invalid PDF/i.test(msg)) {
       throw new PdfHttpError(422, msg);

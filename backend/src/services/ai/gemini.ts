@@ -40,6 +40,7 @@ export async function geminiJson<T = Record<string, unknown>>(
               responseMimeType: 'application/json',
             },
           }),
+          signal: AbortSignal.timeout(9000),
         },
       );
       if (!res.ok) {
