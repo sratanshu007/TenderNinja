@@ -3,13 +3,22 @@
     "version": ">= 13.0.0"
   },
   "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_BACKEND_URL": "https://tenderninja-backend.onrender.com"
+      }
+    },
     "staging": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://staging-api.tenderninja.in"
+        "EXPO_PUBLIC_BACKEND_URL": "https://tenderninja-backend.onrender.com"
       }
     },
     "production": {
@@ -17,7 +26,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://api.tenderninja.in"
+        "EXPO_PUBLIC_BACKEND_URL": "https://tenderninja-backend.onrender.com"
       }
     }
   }

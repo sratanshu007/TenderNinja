@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Notifications from 'expo-notifications';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -8,7 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BusinessSwitcher } from '@/components/BusinessSwitcher';
 import { TenderCard } from '@/components/TenderCard';
 import { Button, Card, Chip, Empty, Logo } from '@/components/ui';
-import { daysLeft } from '@/lib/format';
+import { dateIN, daysLeft } from '@/lib/format';
 import { backendFetch } from '@/lib/backendApi';
 import { registerPush } from '@/lib/push';
 import { fetchFeed, findLiveDevMatches } from '@/lib/queries';
@@ -107,7 +107,7 @@ export default function Feed() {
       }
       await backendFetch<{ ok: boolean; matched: number }>('/api/tenders/match-now', {
         method: 'POST',
-        timeoutMs: 45_000,
+        timeoutMs: 75_000,
         body: JSON.stringify({ business_id: active.id }),
       });
       await load();
@@ -210,27 +210,34 @@ export default function Feed() {
           </View>
         ) : undefined}
       />
-      <Modal visible={notifOpen} animationType="slide" transparent onRequestClose={() => setNotifOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
-          <View style={{ backgroundColor: colors.white, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: 20, maxHeight: '75%' }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <Text style={font.h2}>Notifications ({notifs.length})</Text>
-              <Pressable onPress={() => setNotifOpen(false)} style={{ padding: 6 }}>
-                <Ionicons name="close" size={22} color={colors.text} />
-              </Pressable>
+      <Modal visible={notifOpen} animationType="slide" onRequestClose={() => setNotifOpen(false)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.navy }} edges={['top', 'left', 'right', 'bottom']}>
+          <View style={{ backgroundColor: colors.navy, paddingHorizontal: 20, paddingVertical: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Ionicons name="notifications" size={22} color={colors.saffron} />
+              <Text style={{ color: colors.white, fontSize: 19, fontWeight: '800' }}>Notifications ({notifs.length})</Text>
             </View>
-            <ScrollView contentContainerStyle={{ gap: 10 }}>
-              {notifs.length ? notifs.map((n) => (
-                <Card key={n.id}>
-                  <Text style={[font.body, { fontWeight: '700' }]}>{n.payload?.title || n.type}</Text>
-                  {n.payload?.body ? <Text style={[font.small, { marginTop: 4 }]}>{n.payload.body}</Text> : null}
-                </Card>
-              )) : (
-                <Text style={font.small}>Abhi koi notification nahi hai.</Text>
-              )}
-            </ScrollView>
+            <Pressable
+              onPress={() => setNotifOpen(false)}
+              style={{ padding: 8, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)' }}
+            >
+              <Ionicons name="close" size={20} color={colors.white} />
+            </Pressable>
           </View>
-        </View>
+          <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 20, gap: 10, flexGrow: 1 }}>
+            {notifs.length ? notifs.map((n) => (
+              <Card key={n.id}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <Text style={[font.body, { fontWeight: '700', flex: 1 }]}>{n.payload?.title || n.type}</Text>
+                  {n.created_at ? <Text style={font.tiny}>{dateIN(n.created_at)}</Text> : null}
+                </View>
+                {n.payload?.body ? <Text style={[font.small, { marginTop: 4 }]}>{n.payload.body}</Text> : null}
+              </Card>
+            )) : (
+              <Empty icon="notifications-off-outline" title="Koi notification nahi hai" sub="Naye matched tenders aur alerts yahan dikhenge." />
+            )}
+          </ScrollView>
+        </SafeAreaView>
       </Modal>
     </SafeAreaView>
   );

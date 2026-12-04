@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import {
   ActivityIndicator, Animated, Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,

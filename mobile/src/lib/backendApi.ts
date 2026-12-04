@@ -5,7 +5,12 @@ import { supabase } from './supabase';
 const ACCESS_KEY = 'tn.backend.accessToken';
 const REFRESH_KEY = 'tn.backend.refreshToken';
 
-export const BACKEND_URL = (process.env.EXPO_PUBLIC_BACKEND_URL || '').trim().replace(/\/$/, '');
+export const BACKEND_URL = (
+  process.env.EXPO_PUBLIC_BACKEND_URL ||
+  (typeof __DEV__ !== 'undefined' && !__DEV__ ? 'https://tenderninja-backend.onrender.com' : '')
+)
+  .trim()
+  .replace(/\/$/, '');
 
 export function resolveBackendUrl(): string {
   if (BACKEND_URL) {
@@ -138,7 +143,7 @@ export async function backendPublicFetch<T = unknown>(
     throw new Error('EXPO_PUBLIC_BACKEND_URL is not configured');
   }
   const ctrl = new AbortController();
-  const timeoutMs = init.timeoutMs ?? 20000;
+  const timeoutMs = init.timeoutMs ?? 45000;
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const signal = init.signal ?? ctrl.signal;
   try {
@@ -186,7 +191,7 @@ export async function backendFetch<T = unknown>(
   };
 
   const ctrl = new AbortController();
-  const timeoutMs = init.timeoutMs ?? 20000;
+  const timeoutMs = init.timeoutMs ?? 45000;
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const signal = init.signal ?? ctrl.signal;
 

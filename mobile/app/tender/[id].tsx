@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, Text, View } from 'react-native';
@@ -184,10 +184,10 @@ export default function TenderDetail() {
   const reason = tr?.reason ?? ((bl === 'hi' ? m.reason_hi : m.reason_en) ?? m.reason_hi);
   const rawPortal = td.link ?? (td.source === 'GEM' ? `https://bidplus.gem.gov.in/all-bids` : td.source === 'UP' ? 'https://etender.up.nic.in/nicgep/app' : null);
   const backendBase = resolveBackendUrl();
-  const portalUrl = td.source === 'GEM' ? 'https://bidplus.gem.gov.in/all-bids' : rawPortal;
+  const gemDocLink = td.link?.match(/^https:\/\/bidplus\.gem\.gov\.in\/showbidDocument\/\d+/)?.[0] ?? null;
+  const portalUrl = gemDocLink ?? rawPortal;
   // Signed backend link when details loaded; otherwise GeM's own document link
   // (an unsigned backend link opened in a browser has no login token and fails with 401).
-  const gemDocLink = td.link?.match(/^https:\/\/bidplus\.gem\.gov\.in\/showbidDocument\/\d+/)?.[0] ?? null;
   const pdfUrl = backendBase && pdfDownloadPath ? `${backendBase}${pdfDownloadPath}` : gemDocLink;
   const meta = (td.extraction_meta ?? {}) as Record<string, unknown>;
   const pastPerf = td.past_performance_pct ?? (typeof meta.past_performance_pct === 'number' ? meta.past_performance_pct : null);

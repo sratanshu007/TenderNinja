@@ -1,3 +1,4 @@
+
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { DbClient } from '../db/pool.js';
@@ -270,8 +271,14 @@ export function registerAdminRoutes(app: FastifyInstance, db: DbClient) {
     const [tenders, sources] = await Promise.all([
       db.query(`select * from public.tenders order by created_at desc limit 100`),
       db.query(
-        `select source_code as code, enabled, display_name, last_ok_at, last_error
-         from public.tender_sources_health order by source_code asc`,
+        `select
+           source_code as code,
+           enabled,
+           display_name,
+           last_success_at as last_ok_at,
+           last_error
+         from public.tender_sources_health
+         order by source_code asc`,
       ),
     ]);
     return reply.send({ items: tenders.rows, sources: sources.rows });

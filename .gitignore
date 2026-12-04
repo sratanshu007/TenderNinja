@@ -44,3 +44,7 @@ tender_scraper/latest_tenders.json
 **/debug/
 **/.browser-profile/
 .pdf-cache/
+
+# Mobile native prebuild & APK outputs
+*.apk
+/mobile/android/

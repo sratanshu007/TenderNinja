@@ -1,5 +1,5 @@
 import { baseLang } from '@/lib/languages';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Text, View } from 'react-native';
 import { dateIN, daysLeft, inr } from '@/lib/format';
