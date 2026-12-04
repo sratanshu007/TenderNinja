@@ -1,38 +1,56 @@
+import { redirect } from 'next/navigation';
+import { adminBackendFetch, getBackendAdminSession } from '@/lib/admin-backend';
 import { dt, type Row } from '@/lib/format';
-import { supabaseServer } from '@/lib/supabase-server';
 
-export default async function Runs() {
-  const sb = await supabaseServer();
-  const [{ data: runs }, { data: failed }] = await Promise.all([
-    sb.from('run_logs').select('*').order('started_at', { ascending: false }).limit(120),
-    sb.from('notifications').select('*').eq('status', 'failed').order('created_at', { ascending: false }).limit(50),
-  ]);
+export default async function RunsAdminPage() {
+  const session = await getBackendAdminSession();
+  if (!session?.admin) redirect('/login');
+
+  const data = await adminBackendFetch<{ items: Row[] }>('/api/admin/runs', session.token);
+  const rows = data.items ?? [];
+
   return (
     <>
-      <div><h1>Jobs &amp; errors</h1><div className="sub">Har cron job ka hisaab. GeM/UP 0 aaye ya error dikhe to yahan dekhein.</div></div>
+      <div>
+        <h1>Jobs & Errors ({rows.length})</h1>
+        <div className="sub">Scraper, matching, aur cron job run logs</div>
+      </div>
       <table>
-        <thead><tr><th>Job</th><th>Start</th><th>Time</th><th>Stats</th><th>Errors</th></tr></thead>
+        <thead>
+          <tr>
+            <th>Job</th>
+            <th>Started</th>
+            <th>Status</th>
+            <th>Found / New</th>
+            <th>Details / Errors</th>
+          </tr>
+        </thead>
         <tbody>
-          {(runs ?? []).map((r: Row) => {
-            const secs = r.finished_at ? Math.round((new Date(r.finished_at).getTime() - new Date(r.started_at).getTime()) / 1000) : null;
+          {rows.map((r) => {
+            const st = (r.stats ?? {}) as Record<string, unknown>;
+            const status = String(st.status || (r.errors ? 'failed' : 'completed'));
+            const found = st.found ?? st.checked ?? st.scraped ?? '—';
+            const added = st.new ?? st.notified ?? st.stored ?? '—';
+            const reason = r.errors || st.blocked_reason || null;
             return (
-              <tr key={r.id}><td><b>{r.job}</b></td><td>{dt(r.started_at, true)}</td><td>{secs != null ? `${secs}s` : <span className="badge amber">chal raha / ruka</span>}</td>
-                <td className="mono">{JSON.stringify(r.stats)}</td>
-                <td>{r.errors ? <span className="err mono">{r.errors}</span> : <span className="ok">OK</span>}</td></tr>
+              <tr key={r.id}>
+                <td><b>{r.job}</b></td>
+                <td>{dt(r.started_at, true)}</td>
+                <td>
+                  <span className={`badge ${status === 'completed' ? '' : 'saffron'}`}>
+                    {status}
+                  </span>
+                </td>
+                <td>Found: <b>{String(found)}</b> · New: <b>{String(added)}</b></td>
+                <td style={{ maxWidth: 340, whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                  {reason ? <span className="err">{String(reason).slice(0, 180)}</span> : <span className="ok">OK</span>}
+                </td>
+              </tr>
             );
           })}
+          {!rows.length ? <tr><td colSpan={5} className="sub">Koi job log nahi</td></tr> : null}
         </tbody>
       </table>
-      <div className="card">
-        <h2>Failed WhatsApp messages</h2>
-        <table>
-          <thead><tr><th>Kab</th><th>Type</th><th>Error</th></tr></thead>
-          <tbody>
-            {(failed ?? []).map((n: Row) => <tr key={n.id}><td>{dt(n.created_at, true)}</td><td>{n.type}</td><td className="mono">{n.error}</td></tr>)}
-            {!failed?.length ? <tr><td colSpan={3} className="sub">Koi failed message nahi</td></tr> : null}
-          </tbody>
-        </table>
-      </div>
     </>
   );
 }

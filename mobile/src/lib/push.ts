@@ -2,7 +2,7 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
-import { supabase } from './supabase';
+import { backendFetch } from './backendApi';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -33,13 +33,16 @@ export async function registerPush(profileId: string): Promise<boolean> {
     if (projectId) {
       token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
     } else {
-      // Native FCM device token (Android)
       token = String((await Notifications.getDevicePushTokenAsync()).data ?? '');
     }
     if (!token) return false;
-    await supabase.from('push_tokens').upsert({ token, profile_id: profileId });
+    await backendFetch('/api/notifications/token', {
+      method: 'POST',
+      body: JSON.stringify({ token, platform: Platform.OS }),
+    });
     return true;
-  } catch {
+  } catch (err) {
+    console.warn('[Push] registerPush failed:', (err as Error)?.message || err);
     return false;
   }
 }

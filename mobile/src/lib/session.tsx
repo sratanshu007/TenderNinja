@@ -2,10 +2,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session } from '@supabase/supabase-js';
 import { getLocales } from 'expo-localization';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { backendFetch, backendPublicFetch, clearBackendTokens, getBackendTokens } from './backendApi';
 import { ALL_KEYS, EN, translate, type TKey } from './i18n';
 import { REGIONAL } from './i18n-regional';
 import { isLang } from './languages';
-import { supabase, type AppSettings, type Business, type Features, type Lang, type Profile, type Role } from './supabase';
+import type { AppSettings, Business, Features, Lang, Profile, Role } from './supabase';
 
 interface Ctx {
   ready: boolean;
@@ -34,10 +35,8 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 async function loadSettings(): Promise<AppSettings> {
-  const { data } = await supabase.from('app_settings').select('key,value');
-  const out = { ...DEFAULT_SETTINGS } as Record<string, unknown>;
-  for (const r of data ?? []) out[r.key as string] = r.value;
-  return out as unknown as AppSettings;
+  const res = await backendPublicFetch<{ settings?: Partial<AppSettings> }>('/api/app-settings');
+  return { ...DEFAULT_SETTINGS, ...(res.settings ?? {}) };
 }
 const LANG_KEY = 'ts.lang';
 
@@ -100,40 +99,44 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setProfile(null); setFeatures(null); setBusinesses([]);
       return;
     }
-    const [p, sub, biz, saved] = await Promise.all([
-      supabase.from('profiles').select('*').eq('id', s.user.id).maybeSingle(),
-      supabase.rpc('my_features'),
-      supabase.from('businesses').select('*').eq('active', true).order('created_at'),
-      AsyncStorage.getItem(ACTIVE_KEY),
-    ]);
-    setLoadError(!!p.error && !p.data);
-    setProfile((p.data as Profile) ?? null);
-    setFeatures((sub.data as Features) ?? null);
-    const list = (biz.data as Business[]) ?? [];
-    setBusinesses(list);
-    setActiveId(list.find((b) => b.id === saved)?.id ?? list[0]?.id ?? null);
+    try {
+      const [me, biz, saved] = await Promise.all([
+        backendFetch<{ user: Profile; features: Features }>('/api/auth/me'),
+        backendFetch<{ items: Business[] }>('/api/businesses'),
+        AsyncStorage.getItem(ACTIVE_KEY),
+      ]);
+      setLoadError(false);
+      setProfile(me.user ?? null);
+      setFeatures(me.features ?? null);
+      const list = biz.items ?? [];
+      setBusinesses(list);
+      setActiveId(list.find((b) => b.id === saved)?.id ?? list[0]?.id ?? null);
+    } catch {
+      setLoadError(true);
+    }
   }, [localLang]);
 
   useEffect(() => {
     loadSettings().then(setSettings).catch(() => null);
     AsyncStorage.getItem(LANG_KEY).then((l) => { if (isLang(l)) setLocalLang(l); });
-    supabase.auth.getSession()
-      .then(async ({ data }) => {
-        setSession(data.session);
-        await load(data.session);
+    getBackendTokens()
+      .then(async ({ access, refresh: refreshTok }) => {
+        if (access || refreshTok) {
+          const fakeSession = { user: { id: 'backend-user' } } as Session;
+          setSession(fakeSession);
+          await load(fakeSession);
+        } else {
+          setSession(null);
+          await load(null);
+        }
       })
       .catch(() => load(null).catch(() => null))
       .finally(() => setReady(true));
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
-      setSession(s);
-      load(s).catch(() => null);
-    });
-    return () => sub.subscription.unsubscribe();
   }, [load]);
 
   const lang: Lang = profile?.language ?? localLang;
 
-  // Regional bhasha: jo strings haath se translate nahi hain, unhe server se laao (ek baar) aur phone me cache
+  // Regional bhasha: cached strings
   useEffect(() => {
     let alive = true;
     setExtra(null);
@@ -142,14 +145,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       const cached = JSON.parse((await AsyncStorage.getItem(cacheKey)) ?? '{}') as Partial<Record<TKey, string>>;
       if (alive) setExtra(cached);
-      const missing = ALL_KEYS.filter((k) => !REGIONAL[lang]?.[k] && !cached[k]);
-      if (!missing.length || !session) return;
-      const { data } = await supabase.functions.invoke('ui-strings', { body: { lang, strings: Object.fromEntries(missing.map((k) => [k, EN[k]])) } });
-      const got = (data?.strings ?? {}) as Partial<Record<TKey, string>>;
-      if (!Object.keys(got).length) return;
-      const merged = { ...cached, ...got };
-      await AsyncStorage.setItem(cacheKey, JSON.stringify(merged));
-      if (alive) setExtra(merged);
     })().catch(() => null);
     return () => { alive = false; };
   }, [lang, session]);
@@ -166,7 +161,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         setLocalLang(l);
         await AsyncStorage.setItem(LANG_KEY, l);
         if (profile) {
-          await supabase.from('profiles').update({ language: l }).eq('id', profile.id);
+          if (profile.id !== 'dev-user-id') {
+            await backendFetch('/api/auth/profile', {
+              method: 'PUT',
+              body: JSON.stringify({ language: l }),
+            }).catch(() => null);
+          }
           setProfile({ ...profile, language: l });
         }
       },
@@ -176,11 +176,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       },
       refresh: async () => {
         setSettings(await loadSettings().catch(() => settings));
-        const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-        await load(data.session ?? (session?.user?.id === 'dev-user-id' ? null : session));
+        const { access, refresh: refreshTok } = await getBackendTokens();
+        const activeSession = access || refreshTok ? ({ user: { id: 'backend-user' } } as Session) : null;
+        setSession(activeSession);
+        await load(activeSession);
       },
       signOut: async () => {
-        await supabase.auth.signOut();
+        await backendFetch('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => null);
+        await clearBackendTokens();
         await AsyncStorage.removeItem(ACTIVE_KEY);
         await AsyncStorage.removeItem('ts.devSession');
         await AsyncStorage.removeItem('ts.devProfileRole');

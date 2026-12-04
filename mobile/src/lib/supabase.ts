@@ -26,18 +26,20 @@ export function normalizeSupabaseUrl(raw: string): string {
 
 const rawUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
 const rawKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
-const url = normalizeSupabaseUrl(rawUrl);
-const key = rawKey.trim().replace(/^["']|["']$/g, '');
+const url = normalizeSupabaseUrl(rawUrl) || 'https://disabled.invalid';
+const key = rawKey.trim().replace(/^["']|["']$/g, '') || 'disabled';
 
 export const supabase = createClient(url, key, {
-  auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+  auth: { storage: AsyncStorage, autoRefreshToken: Boolean(rawUrl && rawKey), persistSession: Boolean(rawUrl && rawKey), detectSessionInUrl: false },
 });
 
-// App foreground me ho tabhi token refresh
-AppState.addEventListener('change', (s) => {
-  if (s === 'active') supabase.auth.startAutoRefresh();
-  else supabase.auth.stopAutoRefresh();
-});
+// App foreground me ho tabhi token refresh (only if Supabase configured)
+if (rawUrl && rawKey) {
+  AppState.addEventListener('change', (s) => {
+    if (s === 'active') supabase.auth.startAutoRefresh();
+    else supabase.auth.stopAutoRefresh();
+  });
+}
 
 export type Lang = 'hi' | 'en' | 'bn' | 'mr' | 'gu' | 'pa' | 'ta' | 'te' | 'kn' | 'ml' | 'or';
 export type Role = 'msme' | 'consultant' | 'admin';
@@ -219,6 +221,14 @@ export interface Tender {
   summary_hi: string | null;
   summary_en: string | null;
   documents: string[] | null;
+  parent_bid_id?: string | null;
+  parent_bid_number?: string | null;
+  from_parent_bid?: boolean | null;
+  source_pdf_url?: string | null;
+  past_performance_pct?: number | null;
+  bid_offer_validity_days?: number | null;
+  ra_qualification_rule?: string | null;
+  extraction_meta?: Record<string, unknown> | null;
 }
 
 export interface Match {

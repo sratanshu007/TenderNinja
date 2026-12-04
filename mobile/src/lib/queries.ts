@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
+import { backendFetch } from './backendApi';
 import { supabase, type Business, type Features, type Match } from './supabase';
 
 const TEST_MATCHES: Match[] = [
@@ -169,11 +170,19 @@ export async function fetchFeed(businessId: string, statuses: string[] | null = 
     const items = statuses ? saved.filter((m) => statuses.includes(m.status)) : saved.filter((m) => m.status !== 'skipped');
     return { features: { active: true, tier: 'trial', summary: true, score: true, corrigendum: true } as Features, items };
   }
-  const { data, error } = await supabase.rpc('get_feed', { p_business: businessId, p_statuses: statuses, p_limit: 150 });
-  if (error) throw error;
-  const d = (data ?? {}) as { features?: Features; items?: Match[] };
-  return { features: d.features ?? null, items: d.items ?? [] };
+  const res = await backendFetch<{ items: Match[] }>(`/api/tenders/feed?business_id=${encodeURIComponent(businessId)}`);
+  const all = res.items ?? [];
+  const items = statuses ? all.filter((m) => statuses.includes(m.status)) : all;
+  return { features: null, items };
 }
+
+/** GeM "2026-12-04T11:00:00Z" holds Indian time; read it as IST, not UTC. */
+const gemIstIso = (v: string | null): string | null => {
+  const m = v?.trim().match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?/);
+  if (!m) return v ?? null;
+  const d = new Date(`${m[1]}T${m[2]}:${m[3] ?? '00'}+05:30`);
+  return Number.isNaN(d.getTime()) ? v : d.toISOString();
+};
 
 const GEM_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const firstStr = (v: unknown) => {
@@ -227,6 +236,8 @@ async function fetchLiveGemDirect(biz: Business): Promise<Match[]> {
     for (const d of docs) {
       const bidId = firstStr(d.b_id);
       const bidNo = firstStr(d.b_bid_number);
+      const parentBidId = firstStr(d.b_id_parent);
+      const parentBidNo = firstStr(d.b_bid_number_parent);
       if (!bidNo || seen.has(bidNo)) continue;
       const title = firstStr(d.b_category_name) || bidNo;
       const hay = `${title} ${firstStr(d.ba_official_details_deptName) ?? ''} ${firstStr(d.ba_official_details_orgName) ?? ''}`.toLowerCase();
@@ -234,13 +245,49 @@ async function fetchLiveGemDirect(biz: Business): Promise<Match[]> {
 
       seen.add(bidNo);
       const uncertain = biz.max_value_lakh != null;
+      const minName = firstStr(d.ba_official_details_minName);
+      const deptName = firstStr(d.ba_official_details_deptName);
+      const orgName = firstStr(d.ba_official_details_orgName);
+      const qty = firstStr(d.b_total_quantity);
+      const endDate = firstStr(d.final_end_date_sort);
+      const startDate = firstStr(d.final_start_date_sort);
+      const emdRequired = d.ba_is_emd_required;
+      const bidType = Number(d.b_bid_type) === 2 ? 'Reverse Auction (RA)' : 'Open Bid (Two Packet / Technical + Financial)';
+
+      // Complete Business Profile Scoring (0-100)
+      let score = 55;
+      if (hay.includes(kw.toLowerCase())) score += 15;
+      const catHits = (biz.products ?? '').toLowerCase().split(/[,;]+/).map((s) => s.trim()).filter((s) => s.length >= 3 && hay.includes(s)).length;
+      score += Math.min(10, catHits * 5);
+      if ((biz.turnover_lakh ?? 0) >= 100) score += 8;
+      else if ((biz.turnover_lakh ?? 0) >= 25) score += 5;
+      if ((biz.experience_years ?? 0) >= 3 || (biz.past_orders?.length ?? 0) > 0) score += 7;
+      if (biz.is_mse || biz.is_startup || (biz.certifications?.length ?? 0) > 0) score += 5;
+      score = Math.min(98, score);
+
+      const hiSummary = [
+        '📋 GeM पोर्टल — आधिकारिक बिड सारांश',
+        `• बिड संख्या (Bid No.): ${bidNo}`,
+        parentBidNo ? `• मूल बिड (Parent Bid): ${parentBidNo} (शर्तें मूल बिड PDF से)` : null,
+        `• बिड प्रकार (Bid Type): ${bidType}`,
+        `• वस्तु / कार्य श्रेणी: ${title}`,
+        qty ? `• कुल मात्रा (Quantity): ${qty}` : null,
+        minName ? `• मंत्रालय / राज्य: ${minName}` : null,
+        deptName ? `• विभाग (Department): ${deptName}` : null,
+        orgName ? `• संगठन (Organisation): ${orgName}` : null,
+        startDate ? `• बिड प्रारंभ तिथि: ${startDate.slice(0, 16).replace('T', ' ')}` : null,
+        endDate ? `• बिड समाप्ति तिथि: ${endDate.slice(0, 16).replace('T', ' ')}` : null,
+        emdRequired === 0 || emdRequired === false ? '• ईएमडी (EMD): लागू नहीं (₹0)' : '• ईएमडी व अनुमानित मूल्य: बिड PDF दस्तावेज़ के अनुसार',
+        '• स्रोत: Government e-Marketplace (GeM) लाइव पोर्टल',
+      ].filter(Boolean).join('\n');
+
       out.push({
         id: `live-${bidId || bidNo}`,
         business_id: biz.id,
-        verdict: uncertain ? 'maybe' : 'eligible',
-        score: uncertain ? 68 : 82,
-        reason_hi: `आपके कीवर्ड "${kw}" से मैच करता है।`,
-        reason_en: `Matches your keyword "${kw}".`,
+        verdict: uncertain && score < 75 ? 'maybe' : 'eligible',
+        score,
+        reason_hi: `आपकी प्रोफ़ाइल और कीवर्ड "${kw}" से ${score}% मैच।`,
+        reason_en: `${score}% profile & keyword match for "${kw}".`,
         status: 'new',
         feedback: 0,
         created_at: new Date().toISOString(),
@@ -249,57 +296,70 @@ async function fetchLiveGemDirect(biz: Business): Promise<Match[]> {
           source: 'GEM',
           external_id: bidNo,
           title,
-          ministry: firstStr(d.ba_official_details_minName),
-          department: firstStr(d.ba_official_details_deptName),
-          organisation: firstStr(d.ba_official_details_orgName),
+          ministry: minName,
+          department: deptName,
+          organisation: orgName,
           location: null,
-          quantity: firstStr(d.b_total_quantity),
-          end_date: firstStr(d.final_end_date_sort),
+          quantity: qty,
+          end_date: gemIstIso(endDate),
           prev_end_date: null,
           corrigendum_at: null,
           est_value: null,
-          emd: null,
+          emd: emdRequired === 0 || emdRequired === false ? 0 : null,
           turnover_req_lakh: null,
           experience_req_years: null,
           mse_exemption: null,
           startup_exemption: null,
           mse_preference: null,
           link: bidId ? `https://bidplus.gem.gov.in/showbidDocument/${bidId}` : 'https://bidplus.gem.gov.in/all-bids',
-          summary_hi: null,
-          summary_en: null,
+          summary_hi: hiSummary,
+          summary_en: hiSummary,
           documents: [],
+          parent_bid_id: parentBidId,
+          parent_bid_number: parentBidNo,
         },
       });
     }
   }
-  return out.slice(0, 50);
+  return out.sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 50);
 }
 
 export async function findLiveDevMatches(biz: Business, fallbackWebUrl: string): Promise<Match[]> {
   const host = Constants.expoConfig?.hostUri?.split(':')[0];
-  const base = host ? `http://${host}:3000` : fallbackWebUrl.replace(/\/$/, '');
+  const backendBase = host ? `http://${host}:4000` : fallbackWebUrl.replace(/\/$/, '');
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), host ? 4000 : 12000);
+  const timer = setTimeout(() => ctrl.abort(), 45_000);
   try {
-    const res = await fetch(`${base}/api/tenders/match`, {
+    const res = await fetch(`${backendBase}/api/tenders/dev-match`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
       body: JSON.stringify({
-        business_id: biz.id,
+        id: biz.id,
+        name: biz.name,
         keywords: biz.keywords,
         exclude_words: biz.exclude_words,
         sources: biz.sources,
         max_value_lakh: biz.max_value_lakh,
+        turnover_lakh: biz.turnover_lakh,
+        experience_years: biz.experience_years,
+        is_mse: biz.is_mse,
+        is_startup: biz.is_startup,
+        certifications: biz.certifications,
+        past_orders: biz.past_orders,
+        products: biz.products,
       }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as { items?: Match[] };
-    const items = data.items ?? [];
-    await AsyncStorage.setItem(`ts.devMatches.${biz.id}`, JSON.stringify(items));
-    return items;
+    if (res.ok) {
+      const data = (await res.json()) as { items?: Match[] };
+      const items = data.items ?? [];
+      await AsyncStorage.setItem(`ts.devMatches.${biz.id}`, JSON.stringify(items));
+      return items;
+    }
+    const direct = await fetchLiveGemDirect(biz);
+    await AsyncStorage.setItem(`ts.devMatches.${biz.id}`, JSON.stringify(direct));
+    return direct;
   } catch {
-    // Agar :3000 local server band ho to phone se seedha GeM BidPlus par search karo
     const direct = await fetchLiveGemDirect(biz);
     await AsyncStorage.setItem(`ts.devMatches.${biz.id}`, JSON.stringify(direct));
     return direct;
@@ -325,9 +385,9 @@ export async function fetchMatch(id: string) {
     }
     return { features: null, item: null };
   }
-  const { data, error } = await supabase.rpc('get_match', { p_id: id });
-  if (error) throw error;
-  const d = (data ?? {}) as { features?: Features; item?: Match };
+  const d = await backendFetch<{ features?: Features | null; item?: Match | null }>(
+    `/api/matches/${encodeURIComponent(id)}`,
+  );
   return { features: d.features ?? null, item: d.item ?? null };
 }
 

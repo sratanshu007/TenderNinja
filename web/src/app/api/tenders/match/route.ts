@@ -2,6 +2,15 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 
+/** GeM "2026-12-04T11:00:00Z" holds Indian time; read it as IST, not UTC. */
+const gemIstIso = (v: string | null): string | null => {
+  const m = v?.trim().match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?/);
+  if (!m) return v ?? null;
+  const d = new Date(`${m[1]}T${m[2]}:${m[3] ?? '00'}+05:30`);
+  return Number.isNaN(d.getTime()) ? v : d.toISOString();
+};
+
+
 interface RawTenderJson {
   id: string;
   source: 'GEM' | 'UP' | 'CPPP' | 'MANUAL';
@@ -27,6 +36,8 @@ interface RawTenderJson {
   summary_en: string | null;
   documents: string[] | null;
   keywords_hit?: string[];
+  parent_bid_id?: string | null;
+  parent_bid_number?: string | null;
 }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -72,19 +83,40 @@ async function fetchLiveGem(keywords: string[]): Promise<RawTenderJson[]> {
     for (const d of docs) {
       const bidId = firstStr(d.b_id);
       const bidNo = firstStr(d.b_bid_number);
+      const parentBidId = firstStr(d.b_id_parent);
+      const parentBidNo = firstStr(d.b_bid_number_parent);
       if (!bidNo) continue;
       const url = bidId ? `https://bidplus.gem.gov.in/showbidDocument/${bidId}` : 'https://bidplus.gem.gov.in/all-bids';
+      const title = firstStr(d.b_category_name) || bidNo;
+      const minName = firstStr(d.ba_official_details_minName);
+      const deptName = firstStr(d.ba_official_details_deptName);
+      const orgName = firstStr(d.ba_official_details_orgName);
+      const qty = firstStr(d.b_total_quantity);
+      const endDate = firstStr(d.final_end_date_sort);
+      const hiSummary = [
+        '📋 GeM पोर्टल — आधिकारिक बिड सारांश',
+        `• बिड संख्या (Bid No.): ${bidNo}`,
+        parentBidNo ? `• मूल बिड (Parent Bid): ${parentBidNo} (शर्तें मूल बिड PDF से)` : null,
+        `• वस्तु / कार्य श्रेणी: ${title}`,
+        qty ? `• कुल मात्रा (Quantity): ${qty}` : null,
+        minName ? `• मंत्रालय / राज्य: ${minName}` : null,
+        deptName ? `• विभाग (Department): ${deptName}` : null,
+        orgName ? `• संगठन (Organisation): ${orgName}` : null,
+        endDate ? `• बिड समाप्ति तिथि: ${endDate.slice(0, 16).replace('T', ' ')}` : null,
+        '• स्रोत: Government e-Marketplace (GeM) लाइव पोर्टल',
+      ].filter(Boolean).join('\n');
+
       out.push({
         id: bidId || bidNo,
         source: 'GEM',
         external_id: bidNo,
-        title: firstStr(d.b_category_name) || bidNo,
-        ministry: firstStr(d.ba_official_details_minName),
-        department: firstStr(d.ba_official_details_deptName),
-        organisation: firstStr(d.ba_official_details_orgName),
+        title,
+        ministry: minName,
+        department: deptName,
+        organisation: orgName,
         location: null,
-        quantity: firstStr(d.b_total_quantity),
-        end_date: firstStr(d.final_end_date_sort),
+        quantity: qty,
+        end_date: gemIstIso(endDate),
         prev_end_date: null,
         corrigendum_at: null,
         est_value: null,
@@ -95,53 +127,84 @@ async function fetchLiveGem(keywords: string[]): Promise<RawTenderJson[]> {
         startup_exemption: null,
         mse_preference: null,
         link: url,
-        summary_hi: null,
-        summary_en: null,
+        summary_hi: hiSummary,
+        summary_en: hiSummary,
         documents: [],
         keywords_hit: [kw],
+        parent_bid_id: parentBidId,
+        parent_bid_number: parentBidNo,
       });
     }
   }
   return out;
 }
 
-function matchTenders(
-  tenders: RawTenderJson[],
-  businessId: string,
-  keywords: string[],
-  excludeWords: string[],
-  sources: string[],
-  maxValueLakh: number | null
-) {
-  const matches = [];
-  for (const t of tenders) {
-    if (!sources.includes(t.source)) continue;
-    const hay = [t.title, t.department, t.organisation, ...(t.keywords_hit ?? [])].filter(Boolean).join(' ').toLowerCase();
-    if (excludeWords.some((w) => hay.includes(w))) continue;
+interface ProfileMatchInput {
+  businessId: string;
+  keywords: string[];
+  excludeWords: string[];
+  sources: string[];
+  maxValueLakh: number | null;
+  turnoverLakh: number | null;
+  experienceYears: number | null;
+  isMsme: boolean;
+  isStartup: boolean;
+  certifications: string[];
+  hasPastOrders: boolean;
+  productsText: string;
+}
 
-    const matched = keywords.length ? keywords.filter((k) => hay.includes(k)) : t.keywords_hit ?? [];
-    if (keywords.length && !matched.length) continue;
-    if (maxValueLakh != null && t.est_value != null && t.est_value > maxValueLakh * 1e5) continue;
+function matchTenders(tenders: RawTenderJson[], p: ProfileMatchInput) {
+  const matches = [];
+  const catTokens = p.productsText
+    .toLowerCase()
+    .split(/[,;]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 3);
+
+  for (const t of tenders) {
+    if (!p.sources.includes(t.source)) continue;
+    const hay = [t.title, t.department, t.organisation, ...(t.keywords_hit ?? [])].filter(Boolean).join(' ').toLowerCase();
+    if (p.excludeWords.some((w) => hay.includes(w))) continue;
+
+    const matched = p.keywords.length ? p.keywords.filter((k) => hay.includes(k)) : t.keywords_hit ?? [];
+    if (p.keywords.length && !matched.length) continue;
+    if (p.maxValueLakh != null && t.est_value != null && t.est_value > p.maxValueLakh * 1e5) continue;
+
+    const exempt = (p.isMsme && t.mse_exemption === true) || (p.isStartup && t.startup_exemption === true);
+    if (t.turnover_req_lakh != null && p.turnoverLakh != null && t.turnover_req_lakh > p.turnoverLakh && !exempt) continue;
+    if (t.experience_req_years != null && p.experienceYears != null && t.experience_req_years > p.experienceYears && !exempt) continue;
+
+    let score = 50 + Math.min(25, matched.length * 10);
+    const catHits = catTokens.filter((c) => hay.includes(c)).length;
+    score += Math.min(8, catHits * 4);
+    if (p.turnoverLakh != null && (t.turnover_req_lakh == null || p.turnoverLakh >= t.turnover_req_lakh)) score += 7;
+    if (p.experienceYears != null && (t.experience_req_years == null || p.experienceYears >= t.experience_req_years)) score += 5;
+    if (exempt || p.isMsme || p.isStartup) score += 3;
+    if (p.certifications.length || p.hasPastOrders) score += 2;
+    score = Math.min(98, score);
 
     const kwText = matched.slice(0, 3).join(', ') || 'tender';
-    const uncertain = maxValueLakh != null && t.est_value == null;
+    const uncertain =
+      (p.maxValueLakh != null && t.est_value == null) ||
+      (t.turnover_req_lakh != null && p.turnoverLakh == null && !exempt);
     matches.push({
       id: `live-${t.id}`,
-      business_id: businessId,
-      verdict: uncertain ? 'maybe' : 'eligible',
-      score: uncertain ? 68 : Math.min(95, 72 + matched.length * 8),
-      reason_hi: `आपके कीवर्ड "${kwText}" से मैच करता है।`,
-      reason_en: `Matches your keyword "${kwText}".`,
+      business_id: p.businessId,
+      verdict: uncertain && score < 75 ? 'maybe' : 'eligible',
+      score: uncertain ? Math.min(score, 74) : score,
+      reason_hi: `आपकी प्रोफ़ाइल और कीवर्ड "${kwText}" से ${score}% मैच।`,
+      reason_en: `${score}% profile & keyword match for "${kwText}".`,
       status: 'new',
       feedback: 0,
       created_at: new Date().toISOString(),
       tenders: t,
     });
   }
-  return matches;
+  return matches.sort((a, b) => b.score - a.score);
 }
 
-/** Local bridge: Test Mode app ke liye latest_tenders.json + live GeM fallback se match karta hai */
+/** Local bridge: Business profile ke sabhi fields ke hisaab se latest_tenders.json + live GeM match karta hai */
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
@@ -155,6 +218,21 @@ export async function POST(req: Request) {
     const sources: string[] = Array.isArray(body.sources) && body.sources.length ? body.sources : ['GEM', 'UP'];
     const maxValueLakh = body.max_value_lakh != null ? Number(body.max_value_lakh) : null;
 
+    const profileInput: ProfileMatchInput = {
+      businessId,
+      keywords,
+      excludeWords,
+      sources,
+      maxValueLakh,
+      turnoverLakh: body.turnover_lakh != null ? Number(body.turnover_lakh) : null,
+      experienceYears: body.experience_years != null ? Number(body.experience_years) : null,
+      isMsme: Boolean(body.is_mse),
+      isStartup: Boolean(body.is_startup),
+      certifications: Array.isArray(body.certifications) ? body.certifications.map(String) : [],
+      hasPastOrders: (Array.isArray(body.past_orders) && body.past_orders.length > 0) || (Boolean(body.notes) && !String(body.notes).includes('None')),
+      productsText: String(body.products ?? ''),
+    };
+
     const jsonPath = path.resolve(process.cwd(), '..', 'tender_scraper', 'latest_tenders.json');
     let tenders: RawTenderJson[] = [];
     try {
@@ -163,7 +241,7 @@ export async function POST(req: Request) {
       tenders = [];
     }
 
-    let matches = matchTenders(tenders, businessId, keywords, excludeWords, sources, maxValueLakh);
+    let matches = matchTenders(tenders, profileInput);
 
     // Agar cache me match nahi mila aur GeM enabled hai, to seedha GeM portal se live fetch karo
     if (matches.length === 0 && sources.includes('GEM') && keywords.length > 0) {
@@ -175,7 +253,7 @@ export async function POST(req: Request) {
         }
         tenders = [...byExt.values()];
         await writeFile(jsonPath, JSON.stringify(tenders.slice(0, 300), null, 2), 'utf-8').catch(() => null);
-        matches = matchTenders(tenders, businessId, keywords, excludeWords, sources, maxValueLakh);
+        matches = matchTenders(tenders, profileInput);
       }
     }
 

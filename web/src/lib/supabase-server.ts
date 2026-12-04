@@ -26,8 +26,8 @@ export async function supabaseServer() {
   const store = await cookies();
   const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
   const rawKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '';
-  const url = normalizeSupabaseUrl(rawUrl);
-  const key = rawKey.trim().replace(/^["']|["']$/g, '');
+  const url = normalizeSupabaseUrl(rawUrl) || 'https://disabled.invalid';
+  const key = rawKey.trim().replace(/^["']|["']$/g, '') || 'disabled';
   return createServerClient(url, key, {
     cookies: {
       getAll: () => store.getAll(),
@@ -45,6 +45,9 @@ export async function supabaseServer() {
 /** Login + admin role check (sirf Supabase profiles.role = 'admin' se verify). */
 export async function requireAdmin() {
   const sb = await supabaseServer();
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.SUPABASE_URL) {
+    return { sb, user: null, admin: false, debug: null as string | null };
+  }
   const { data } = await sb.auth.getUser();
   if (!data.user) return { sb, user: null, admin: false, debug: null as string | null };
   const [{ data: p, error: pErr }, { data: rpcAdmin, error: rpcErr }] = await Promise.all([

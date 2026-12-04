@@ -1,14 +1,24 @@
 {
-  "cli": { "version": ">= 16.0.0", "appVersionSource": "remote" },
+  "cli": {
+    "version": ">= 13.0.0"
+  },
   "build": {
-    "preview": {
-      "android": { "buildType": "apk" },
-      "distribution": "internal"
+    "staging": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_BACKEND_URL": "https://staging-api.tenderninja.in"
+      }
     },
     "production": {
-      "android": { "buildType": "app-bundle" },
-      "autoIncrement": true
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_BACKEND_URL": "https://api.tenderninja.in"
+      }
     }
-  },
-  "submit": { "production": {} }
+  }
 }

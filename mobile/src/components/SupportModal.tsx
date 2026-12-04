@@ -12,9 +12,8 @@ import {
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
-import { supabase } from '../lib/supabase';
+import { backendFetch } from '../lib/backendApi';
 import { useSession } from '../lib/session';
 import { colors, font, radius, shadow, space } from '../lib/theme';
 
@@ -27,7 +26,7 @@ type ChatMsg = {
 const DEV_TICKETS_KEY = 'ts.devSupportReqs';
 
 export function SupportModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { t, lang, profile, active, settings } = useSession();
+  const { t, lang, profile, active } = useSession();
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
@@ -71,71 +70,64 @@ export function SupportModal({ visible, onClose }: { visible: boolean; onClose: 
       return;
     }
 
-    await supabase.from('support_requests').insert({
-      profile_id: profile.id,
-      business_id: active?.id || null,
-      subject,
-      message: transcript,
-      status: 'open',
+    await backendFetch('/api/support/tickets', {
+      method: 'POST',
+      body: JSON.stringify({
+        business_id: active?.id || null,
+        subject,
+        message: transcript,
+      }),
     });
   };
 
-  // Bot ko query bhejo (pehle Supabase Edge Function, fallback mein Next.js /api/support-bot)
+  const [convId, setConvId] = useState<string | null>(null);
+  const [ticketNo, setTicketNo] = useState<string | null>(null);
+
+  // Bot ko query bhejo (own backend /api/support/conversations/:id/messages)
   const askBot = async (
     userText: string,
-    history: ChatMsg[],
+    _history: ChatMsg[],
   ): Promise<{ reply: string; escalate: boolean; subject?: string }> => {
-    const compactHistory = history
-      .filter((m) => m.id !== 'welcome')
-      .slice(-8)
-      .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
-
-    if (profile?.id !== 'dev-user-id') {
-      try {
-        const { data, error } = await supabase.functions.invoke('support-bot', {
-          body: {
-            message: userText,
-            history: compactHistory,
-            lang,
-            business_name: active?.name || '',
-          },
-        });
-        if (!error && data && typeof data.reply === 'string') {
-          return {
-            reply: data.reply,
-            escalate: Boolean(data.escalate),
-            subject: data.subject,
-          };
-        }
-      } catch {
-        // Edge Function abhi deploy nahi hui ho toh fallback par jao
-      }
+    let cid = convId;
+    if (!cid) {
+      const created = await backendFetch<{ conversation: { id: string } }>('/api/support/conversations', {
+        method: 'POST',
+        body: JSON.stringify({
+          subject: userText.slice(0, 80) || 'TenderNinja Support',
+          business_id: active?.id && !active.id.startsWith('dev-') ? active.id : null,
+          language: lang === 'hi' ? 'hi' : lang === 'en' ? 'en' : 'hinglish',
+        }),
+      });
+      cid = created.conversation.id;
+      setConvId(cid);
     }
 
-    const host = Constants.expoConfig?.hostUri?.split(':')[0];
-    const base = host
-      ? `http://${host}:3000`
-      : settings.web_base_url.replace(/\/$/, '');
-
-    const res = await fetch(`${base}/api/support-bot`, {
+    const res = await backendFetch<{
+      ai_message: { message: string };
+      ai: { needs_human_escalation?: boolean; should_offer_ticket?: boolean; suggested_subject?: string };
+    }>(`/api/support/conversations/${encodeURIComponent(cid)}/messages`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message: userText,
-        history: compactHistory,
-        lang,
-        business_name: active?.name || '',
-      }),
+      timeoutMs: 25_000,
+      body: JSON.stringify({ message: userText }),
     });
-    if (!res.ok) {
-      throw new Error('bot_unavailable');
-    }
-    const json = await res.json();
+
     return {
-      reply: String(json.reply || t('botEscalated')),
-      escalate: Boolean(json.escalate),
-      subject: json.subject,
+      reply: res.ai_message?.message || t('botEscalated'),
+      escalate: Boolean(res.ai?.needs_human_escalation),
+      subject: res.ai?.suggested_subject,
     };
+  };
+
+  const escalateToBackend = async () => {
+    if (convId && profile?.id !== 'dev-user-id') {
+      const res = await backendFetch<{ ticket: { ticket_number?: string } }>(
+        `/api/support/conversations/${encodeURIComponent(convId)}/escalate`,
+        { method: 'POST', body: '{}' },
+      );
+      if (res.ticket?.ticket_number) setTicketNo(res.ticket.ticket_number);
+      return;
+    }
+    await createAdminTicket(messages, ticketNo ? `Ticket ${ticketNo}` : undefined);
   };
 
   const handleSend = async () => {
@@ -161,19 +153,21 @@ export function SupportModal({ visible, onClose }: { visible: boolean; onClose: 
 
       if (result.escalate && !escalated) {
         setEscalated(true);
-        await createAdminTicket(updated, result.subject);
+        await escalateToBackend();
       }
-    } catch {
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Request failed';
+      console.warn('[SupportModal] askBot failed:', reason);
       const fallbackMsg: ChatMsg = {
         id: `b-${Date.now()}`,
         role: 'bot',
-        text: t('botEscalated'),
+        text: __DEV__ ? `${t('botEscalated')}\n\n(Debug: ${reason})` : t('botEscalated'),
       };
       const updated = [...nextHistory, fallbackMsg];
       setMessages(updated);
       if (!escalated) {
         setEscalated(true);
-        await createAdminTicket(updated);
+        await escalateToBackend().catch(() => null);
       }
     } finally {
       setSending(false);
@@ -194,7 +188,7 @@ export function SupportModal({ visible, onClose }: { visible: boolean; onClose: 
       const updated = [...messages, botMsg];
       setMessages(updated);
       setEscalated(true);
-      await createAdminTicket(updated);
+      await escalateToBackend();
     } finally {
       setSending(false);
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);

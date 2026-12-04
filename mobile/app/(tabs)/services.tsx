@@ -6,9 +6,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Badge, Button, Card, Field, Header, Select, type IconName } from '@/components/ui';
 import { k } from '@/lib/constants';
 import { dateIN } from '@/lib/format';
+import { backendFetch } from '@/lib/backendApi';
 import { fetchServices, requestService, svcDesc, svcName, svcPrice, svcUnit } from '@/lib/services';
 import { useSession } from '@/lib/session';
-import { supabase, type Service, type ServiceRequest } from '@/lib/supabase';
+import type { Service, ServiceRequest } from '@/lib/supabase';
 import { colors, font } from '@/lib/theme';
 
 const TONE = { new: 'saffron', contacted: 'navy', in_progress: 'amber', done: 'green', cancelled: 'grey' } as const;
@@ -27,10 +28,10 @@ export default function Services() {
   const load = useCallback(async () => {
     const [s, r] = await Promise.all([
       fetchServices(),
-      supabase.from('service_requests').select('id,service_code,business_id,tender_id,status,quoted_inr,customer_note,created_at').order('created_at', { ascending: false }).limit(50),
+      backendFetch<{ items: ServiceRequest[] }>('/api/service-requests').catch(() => ({ items: [] })),
     ]);
     setServices(s);
-    setReqs((r.data ?? []) as ServiceRequest[]);
+    setReqs(r.items ?? []);
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 

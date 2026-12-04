@@ -2,9 +2,9 @@ import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { Alert, Text } from 'react-native';
 import { Button, Card, Field, Header, Screen } from '@/components/ui';
+import { backendFetch } from '@/lib/backendApi';
 import { digits, RX, upper } from '@/lib/format';
 import { useSession } from '@/lib/session';
-import { supabase } from '@/lib/supabase';
 import { font } from '@/lib/theme';
 
 /** Consultant ki firm: yahi naam client ki roz ki report pe dikhta hai */
@@ -25,12 +25,22 @@ export default function FirmProfile() {
     const g = upper(f.firm_gstin);
     if (g && !RX.gstin.test(g)) return Alert.alert(t('error'), t('invalidGstin'));
     setBusy(true);
-    const { error } = await supabase.from('profiles').update({
-      firm_name: f.firm_name.trim() || null, firm_phone: fp ? '91' + fp : null, firm_email: f.firm_email.trim().toLowerCase() || null,
-      firm_city: f.firm_city.trim() || null, firm_gstin: g || null,
-    }).eq('id', profile.id);
+    try {
+      await backendFetch('/api/auth/profile', {
+        method: 'PUT',
+        body: JSON.stringify({
+          firm_name: f.firm_name.trim() || null,
+          firm_phone: fp ? '91' + fp : null,
+          firm_email: f.firm_email.trim().toLowerCase() || null,
+          firm_city: f.firm_city.trim() || null,
+          firm_gstin: g || null,
+        }),
+      });
+    } catch (e) {
+      setBusy(false);
+      return Alert.alert(t('error'), (e as Error)?.message || t('error'));
+    }
     setBusy(false);
-    if (error) return Alert.alert(t('error'), error.message);
     await refresh();
     Alert.alert('✓', t('savedOk'));
     if (router.canGoBack()) router.back();

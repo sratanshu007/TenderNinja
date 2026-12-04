@@ -5,10 +5,10 @@ import React, { useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Logo } from '@/components/ui';
+import { backendPublicFetch, setBackendTokens } from '@/lib/backendApi';
 import { digits } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { langName } from '@/lib/languages';
-import { supabase } from '@/lib/supabase';
 import { colors, font, radius } from '@/lib/theme';
 
 export default function Login() {
@@ -21,20 +21,40 @@ export default function Login() {
 
   const send = async () => {
     setLoading(true);
+    let devOtp = '';
     try {
-      const { error } = await supabase.auth.signInWithOtp({ phone: '+91' + digits(phone) });
-      if (error) console.warn('[Test Mode] signInWithOtp:', error.message);
+      const res = await backendPublicFetch<{ ok: boolean; dev_mode?: boolean; dev_otp?: string }>(
+        '/api/auth/send-otp',
+        { method: 'POST', body: JSON.stringify({ phone: '+91' + digits(phone) }) },
+      );
+      if (res.dev_otp) devOtp = res.dev_otp;
     } catch (e) {
-      console.warn('[Test Mode] signInWithOtp exception:', e);
+      console.warn('[Auth] send-otp failed:', (e as Error)?.message || e);
     }
     setLoading(false);
-    router.push({ pathname: '/verify', params: { phone: digits(phone) } });
+    router.push({ pathname: '/verify', params: { phone: digits(phone), ...(devOtp ? { devOtp } : {}) } });
   };
 
-  // Demo login: number (9876543210), OTP bypass, profile & business pre-filled
+  // Demo login: tries real backend Dev OTP (123456) first so a real user/session is created in DB
   const demoLogin = async () => {
     setDemoLoading(true);
     const demoPhone = digits(phone).length === 10 ? digits(phone) : '9876543210';
+    try {
+      const data = await backendPublicFetch<{ access_token: string; refresh_token: string }>(
+        '/api/auth/verify-otp',
+        { method: 'POST', body: JSON.stringify({ phone: '+91' + demoPhone, otp: '123456', device_info: 'mobile-demo' }) },
+      );
+      await setBackendTokens(data.access_token, data.refresh_token);
+      await AsyncStorage.removeItem('ts.devSession');
+      await AsyncStorage.setItem('tn.welcomed', '1');
+      await AsyncStorage.setItem('ts.welcomed', '1');
+      await refresh();
+      setDemoLoading(false);
+      router.replace('/(tabs)');
+      return;
+    } catch (e) {
+      console.warn('[Auth] backend demo verify failed, using offline fallback:', (e as Error)?.message || e);
+    }
     await AsyncStorage.setItem('ts.devSession', demoPhone);
     await AsyncStorage.setItem('ts.devProfileRole', 'msme');
     await AsyncStorage.setItem('ts.devProfileName', 'Rakesh Sharma');

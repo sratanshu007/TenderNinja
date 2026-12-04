@@ -6,8 +6,9 @@ import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, Vie
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LanguagePicker } from '@/components/LanguagePicker';
 import { Button, Field, type IconName } from '@/components/ui';
+import { backendFetch } from '@/lib/backendApi';
 import { useSession } from '@/lib/session';
-import { supabase, type Role } from '@/lib/supabase';
+import type { Role } from '@/lib/supabase';
 import { colors, font, radius } from '@/lib/theme';
 
 function Option({ icon, title, sub, active, onPress }: { icon: IconName; title: string; sub?: string; active: boolean; onPress: () => void }) {
@@ -47,12 +48,14 @@ export default function Onboarding() {
       await AsyncStorage.setItem('ts.devProfileRole', role);
       await AsyncStorage.setItem('ts.devProfileName', name.trim());
     } else {
-      const { error } = await supabase.from('profiles')
-        .update({ role, full_name: name.trim() || null, language: lang, onboarded: true })
-        .eq('id', profile.id);
-      if (error) {
+      try {
+        await backendFetch('/api/auth/profile', {
+          method: 'PUT',
+          body: JSON.stringify({ role, full_name: name.trim() || null, language: lang, onboarded: true }),
+        });
+      } catch (e) {
         setSaving(false);
-        return Alert.alert(t('error'), error.message);
+        return Alert.alert(t('error'), (e as Error)?.message || t('error'));
       }
     }
     await refresh();

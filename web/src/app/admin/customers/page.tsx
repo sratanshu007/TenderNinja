@@ -1,45 +1,48 @@
-import Link from 'next/link';
-import { dt, live, type Row } from '@/lib/format';
-import { supabaseServer } from '@/lib/supabase-server';
+import { redirect } from 'next/navigation';
+import { adminBackendFetch, getBackendAdminSession } from '@/lib/admin-backend';
+import { dt, type Row } from '@/lib/format';
 
-export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; f?: string }> }) {
-  const { q = '', f = 'all' } = await searchParams;
-  const sb = await supabaseServer();
-  let query = sb.from('admin_customer_overview').select('*').neq('role', 'admin').order('created_at', { ascending: false }).limit(500);
-  if (q) query = query.or(`full_name.ilike.%${q.replace(/[,()]/g, ' ')}%,phone.ilike.%${q.replace(/\D/g, '')}%`);
-  if (f === 'consultant') query = query.eq('role', 'consultant');
-  const { data } = await query;
-  let rows = (data ?? []) as Row[];
-  if (f === 'trial') rows = rows.filter((r) => r.tier === 'trial' && live(r.current_period_end));
-  if (f === 'paid') rows = rows.filter((r) => r.tier !== 'trial' && r.sub_status === 'active' && live(r.current_period_end));
-  if (f === 'expired') rows = rows.filter((r) => !live(r.current_period_end));
+export default async function CustomersPage() {
+  const session = await getBackendAdminSession();
+  if (!session?.admin) redirect('/login');
+
+  const data = await adminBackendFetch<{ items: Row[] }>('/api/admin/customers', session.token);
+  const rows = data.items ?? [];
 
   return (
     <>
-      <div><h1>Customers</h1><div className="sub">{rows.length} customers</div></div>
-      <form className="row">
-        <input name="q" placeholder="Naam ya phone" defaultValue={q} />
-        <select name="f" defaultValue={f}>
-          <option value="all">Sab</option><option value="trial">Trial</option><option value="paid">Paid</option>
-          <option value="expired">Expired</option><option value="consultant">Consultants</option>
-        </select>
-        <button>Search</button>
-      </form>
+      <div>
+        <h1>Customers ({rows.length})</h1>
+        <div className="sub">Mobile aur Web par login hue sabhi real users</div>
+      </div>
       <table>
-        <thead><tr><th>Naam</th><th>Phone</th><th>Role</th><th>Plan</th><th>Valid till</th><th>Businesses</th><th>Matches</th><th>Joined</th></tr></thead>
+        <thead>
+          <tr>
+            <th>Joined</th>
+            <th>Phone</th>
+            <th>Name</th>
+            <th>Role</th>
+            <th>Businesses</th>
+            <th>Subscription</th>
+            <th>Last Login</th>
+          </tr>
+        </thead>
         <tbody>
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td><Link href={`/admin/customers/${r.id}`}><b>{r.full_name ?? '—'}</b></Link></td>
-              <td>{r.phone ? <a href={`https://wa.me/${r.phone}`} target="_blank">+{r.phone}</a> : '—'}</td>
-              <td><span className="badge">{r.role}</span></td>
-              <td><span className={`badge ${r.tier === 'trial' ? 'amber' : 'green'}`}>{r.tier} · {r.sub_status}</span></td>
-              <td>{live(r.current_period_end) ? dt(r.current_period_end) : <span className="err">Expired</span>}</td>
-              <td>{r.business_count} / {r.client_limit}</td>
-              <td>{r.match_count}</td>
-              <td>{dt(r.created_at)}</td>
+          {rows.map((u) => (
+            <tr key={u.id}>
+              <td>{dt(u.created_at, true)}</td>
+              <td className="mono">{u.phone}</td>
+              <td>{u.full_name || '—'}</td>
+              <td><span className="badge">{u.role}</span></td>
+              <td>{u.businesses_count ?? 0}</td>
+              <td>
+                <span className="badge saffron">{u.tier || 'none'}</span>{' '}
+                <span className="sub">{u.sub_status || ''}</span>
+              </td>
+              <td>{u.last_login_at ? dt(u.last_login_at, true) : '—'}</td>
             </tr>
           ))}
+          {!rows.length ? <tr><td colSpan={7} className="sub">Koi user nahi mila</td></tr> : null}
         </tbody>
       </table>
     </>

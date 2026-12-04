@@ -5,9 +5,10 @@ import React, { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
 import { SupportModal } from '@/components/SupportModal';
 import { Button, Card, Header, Screen } from '@/components/ui';
+import { backendPublicFetch } from '@/lib/backendApi';
 import { dateIN } from '@/lib/format';
 import { useSession } from '@/lib/session';
-import { supabase, type Plan } from '@/lib/supabase';
+import type { Plan } from '@/lib/supabase';
 
 type PlanRow = Plan & { keyword_limit: number; feat_summary: boolean; feat_score: boolean; feat_corrigendum: boolean };
 import { colors, font } from '@/lib/theme';
@@ -23,8 +24,9 @@ export default function MyPlan() {
 
   useFocusEffect(useCallback(() => {
     refresh();
-    supabase.from('plans').select('code,tier,name_hi,name_en,billing,client_limit,keyword_limit,feat_summary,feat_score,feat_corrigendum,sort')
-      .eq('active', true).order('sort').then(({ data }) => setPlans((data ?? []) as PlanRow[]));
+    backendPublicFetch<{ items: PlanRow[] }>('/api/plans')
+      .then((res) => setPlans(res.items ?? []))
+      .catch(() => null);
   }, [refresh]));
 
   const plan = plans.find((p) => p.code === features?.plan_code);

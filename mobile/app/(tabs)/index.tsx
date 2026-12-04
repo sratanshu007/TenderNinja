@@ -1,12 +1,15 @@
+import { Ionicons } from '@expo/vector-icons';
+import * as Notifications from 'expo-notifications';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Alert, FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BusinessSwitcher } from '@/components/BusinessSwitcher';
 import { TenderCard } from '@/components/TenderCard';
 import { Button, Card, Chip, Empty, Logo } from '@/components/ui';
 import { daysLeft } from '@/lib/format';
+import { backendFetch } from '@/lib/backendApi';
 import { registerPush } from '@/lib/push';
 import { fetchFeed, findLiveDevMatches } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -15,9 +18,18 @@ import { colors, font, radius } from '@/lib/theme';
 
 type Filter = 'all' | 'eligible' | 'maybe' | 'GEM' | 'UP';
 
+type AppNotif = {
+  id: string;
+  type: string;
+  payload?: { title?: string; body?: string } | null;
+  created_at: string;
+};
+
 export default function Feed() {
   const { t, active, hasAccess, profile, features, settings } = useSession();
   const [items, setItems] = useState<Match[]>([]);
+  const [notifs, setNotifs] = useState<AppNotif[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
   const [loading, setLoading] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -36,15 +48,51 @@ export default function Feed() {
     setLoading(false);
   }, [active]);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  const syncNotifs = useCallback(async () => {
+    if (!profile || profile.id === 'dev-user-id') return;
+    try {
+      const res = await backendFetch<{ items: AppNotif[] }>('/api/notifications');
+      const list = res.items ?? [];
+      setNotifs(list);
+      const latest = list[0];
+      if (latest) {
+        const lastSeen = await AsyncStorage.getItem('tn.lastNotifId');
+        if (lastSeen !== latest.id) {
+          await AsyncStorage.setItem('tn.lastNotifId', latest.id);
+          if (lastSeen !== null) {
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: latest.payload?.title || 'TenderNinja Alert',
+                body: latest.payload?.body || 'New notification received',
+              },
+              trigger: null,
+            }).catch(() => null);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [profile]);
 
-  // Pehli baar tenders screen pe aane pe notification permission (Android 13+)
+  useFocusEffect(useCallback(() => {
+    load();
+    syncNotifs();
+  }, [load, syncNotifs]));
+
   useEffect(() => {
-    if (!profile) return;
-    AsyncStorage.getItem('ts.pushAsked').then((v) => {
-      if (v) return;
-      AsyncStorage.setItem('ts.pushAsked', '1');
-      registerPush(profile.id).catch(() => null);
+    if (!profile || profile.id === 'dev-user-id') return;
+    const id = setInterval(() => { syncNotifs(); }, 15000);
+    return () => clearInterval(id);
+  }, [profile, syncNotifs]);
+
+  // Tenders screen pe aane pe notification permission & token register (retry until registered)
+  useEffect(() => {
+    if (!profile || profile.id === 'dev-user-id') return;
+    AsyncStorage.getItem('ts.pushAsked').then(async (v) => {
+      if (v === 'ok') return;
+      const ok = await registerPush(profile.id).catch(() => false);
+      if (ok) await AsyncStorage.setItem('ts.pushAsked', 'ok');
     });
   }, [profile]);
 
@@ -57,30 +105,19 @@ export default function Feed() {
         await load();
         return;
       }
-      const { data, error } = await supabase.functions.invoke('match-now', { body: { business_id: active.id } });
-      if (error) {
-        const msg = await fnError(error);
-        if (msg === 'PLAN_EXPIRED') {
-          Alert.alert(t('error'), t('planExpired'));
-          return;
-        }
-        // Agar match-now Edge Function deploy nahi hai, to local/web live GeM matcher se try karo
-        if (msg.toLowerCase().includes('not found') || msg.includes('404') || msg.toLowerCase().includes('failed to send')) {
-          await findLiveDevMatches(active, settings.web_base_url).catch(() => null);
-          await load();
-          return;
-        }
-        Alert.alert(t('error'), msg);
-        return;
-      }
-      if (data?.skipped) {
-        // Cooldown ke bawajood feed refresh karo
-        await load();
-        return;
-      }
+      await backendFetch<{ ok: boolean; matched: number }>('/api/tenders/match-now', {
+        method: 'POST',
+        timeoutMs: 45_000,
+        body: JSON.stringify({ business_id: active.id }),
+      });
       await load();
     } catch (e) {
-      Alert.alert(t('error'), (e as Error)?.message || t('error'));
+      const msg = (e as Error)?.message || t('error');
+      if (msg === 'PLAN_EXPIRED') {
+        Alert.alert(t('error'), t('planExpired'));
+      } else {
+        Alert.alert(t('error'), msg);
+      }
     } finally {
       setFinding(false);
     }
@@ -109,6 +146,15 @@ export default function Feed() {
                   <Text style={{ color: '#C9D6EA', fontSize: 13 }}>{firstName ? `${t('hello')}, ${firstName} 👋` : t('hello')}</Text>
                   <Text style={{ color: colors.white, fontSize: 28, fontWeight: '900', letterSpacing: -0.5 }}>{t('todayTenders')}</Text>
                 </View>
+                <Pressable
+                  onPress={() => setNotifOpen(true)}
+                  style={{ padding: 8, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.12)', position: 'relative' }}
+                >
+                  <Ionicons name="notifications-outline" size={22} color={colors.white} />
+                  {notifs.length > 0 ? (
+                    <View style={{ position: 'absolute', top: 4, right: 4, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.saffron }} />
+                  ) : null}
+                </Pressable>
                 <Logo size={44} />
               </View>
               {profile?.role === 'consultant' ? <BusinessSwitcher /> : (
@@ -164,6 +210,28 @@ export default function Feed() {
           </View>
         ) : undefined}
       />
+      <Modal visible={notifOpen} animationType="slide" transparent onRequestClose={() => setNotifOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
+          <View style={{ backgroundColor: colors.white, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: 20, maxHeight: '75%' }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={font.h2}>Notifications ({notifs.length})</Text>
+              <Pressable onPress={() => setNotifOpen(false)} style={{ padding: 6 }}>
+                <Ionicons name="close" size={22} color={colors.text} />
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ gap: 10 }}>
+              {notifs.length ? notifs.map((n) => (
+                <Card key={n.id}>
+                  <Text style={[font.body, { fontWeight: '700' }]}>{n.payload?.title || n.type}</Text>
+                  {n.payload?.body ? <Text style={[font.small, { marginTop: 4 }]}>{n.payload.body}</Text> : null}
+                </Card>
+              )) : (
+                <Text style={font.small}>Abhi koi notification nahi hai.</Text>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

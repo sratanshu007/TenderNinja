@@ -39,3 +39,8 @@ tender_scraper/latest_tenders.json
 
 # OS
 .DS_Store
+
+# Scraper runtime data
+**/debug/
+**/.browser-profile/
+.pdf-cache/

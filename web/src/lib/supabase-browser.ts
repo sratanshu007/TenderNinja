@@ -25,7 +25,7 @@ export function normalizeSupabaseUrl(raw: string): string {
 export const supabaseBrowser = () => {
   const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
   const rawKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-  const url = normalizeSupabaseUrl(rawUrl);
-  const key = rawKey.trim().replace(/^["']|["']$/g, '');
+  const url = normalizeSupabaseUrl(rawUrl) || 'https://disabled.invalid';
+  const key = rawKey.trim().replace(/^["']|["']$/g, '') || 'disabled';
   return createBrowserClient(url, key);
 };

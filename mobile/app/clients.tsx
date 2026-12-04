@@ -44,9 +44,11 @@ export default function Clients() {
       return;
     }
     const { data } = await supabase.rpc('consultant_overview');
-    setRows(((data ?? []) as ClientOverview[]).map((r) => ({ ...r,
+    setRows(((data ?? []) as ClientOverview[]).map((r) => ({
+      ...r,
       new_today: Number(r.new_today), open_total: Number(r.open_total), closing_3d: Number(r.closing_3d),
-      interested: Number(r.interested), applied: Number(r.applied), won: Number(r.won), docs_expiring: Number(r.docs_expiring) })));
+      interested: Number(r.interested), applied: Number(r.applied), won: Number(r.won), docs_expiring: Number(r.docs_expiring)
+    })));
   }, [profile?.id, businesses]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -75,12 +77,14 @@ export default function Clients() {
   const rotate = (r: ClientOverview) => {
     Alert.alert(t('newLink'), t('newLinkConfirm'), [
       { text: t('cancel'), style: 'cancel' },
-      { text: t('newLink'), onPress: async () => {
-        const { error } = await supabase.rpc('rotate_report_token', { p_business: r.business_id });
-        if (error) return Alert.alert(t('error'), error.message);
-        await refresh();
-        Alert.alert('✓', t('savedOk'));
-      } },
+      {
+        text: t('newLink'), onPress: async () => {
+          const { error } = await supabase.rpc('rotate_report_token', { p_business: r.business_id });
+          if (error) return Alert.alert(t('error'), error.message);
+          await refresh();
+          Alert.alert('✓', t('savedOk'));
+        }
+      },
     ]);
   };
   const openClient = async (id: string, path: '/(tabs)' | '/documents') => { await setActive(id); router.push(path); };

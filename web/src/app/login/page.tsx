@@ -1,12 +1,13 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { supabaseBrowser } from '@/lib/supabase-browser';
+import { setWebBackendTokens } from '@/lib/backend-api';
 
 export default function Login() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -14,23 +15,62 @@ export default function Login() {
     e.preventDefault();
     setBusy(true);
     setErr('');
-    const sb = supabaseBrowser();
-    const res = await sb.auth.signInWithPassword({ email, password });
-    setBusy(false);
-    if (res.error) return setErr(res.error.message);
-    router.push('/admin');
-    router.refresh();
+    try {
+      const res = await fetch('/api/admin-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        access_token?: string;
+        refresh_token?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.access_token) {
+        return setErr(data.error || 'Login failed');
+      }
+      setWebBackendTokens(data.access_token, data.refresh_token || '');
+      router.push('/admin');
+      router.refresh();
+    } catch (e) {
+      setErr((e as Error).message || 'Login failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <div className="login">
       <form className="card" onSubmit={submit}>
         <h1>TenderNinja Admin</h1>
-        <p className="sub">Sirf admin login</p>
-        <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+        <p className="sub">Admin email & password se login karein</p>
+        <input
+          type="email"
+          placeholder="Admin Email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+        />
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input
+            type={showPassword ? 'text' : 'password'}
+            placeholder="Admin Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            style={{ flex: 1 }}
+            required
+          />
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => setShowPassword((v) => !v)}
+            aria-label={showPassword ? 'Hide password' : 'Show password'}
+          >
+            {showPassword ? 'Hide' : 'Show'}
+          </button>
+        </div>
         {err ? <div className="err">{err}</div> : null}
-        <button className="saffron" disabled={busy}>{busy ? '...' : 'Login'}</button>
+        <button className="saffron" disabled={busy}>{busy ? 'Signing in...' : 'Login'}</button>
       </form>
     </div>
   );

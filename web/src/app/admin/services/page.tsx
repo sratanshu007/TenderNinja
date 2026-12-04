@@ -1,49 +1,206 @@
-import type { Row } from '@/lib/format';
-import { supabaseServer } from '@/lib/supabase-server';
-import { createService, updateService } from '../actions';
+'use client';
 
-export default async function Services() {
-  const sb = await supabaseServer();
-  const { data } = await sb.from('services').select('*').order('sort');
+import React, { useCallback, useEffect, useState } from 'react';
+import { backendRequest } from '@/lib/backend-api';
+import { inr } from '@/lib/format';
+
+interface ServiceItem {
+  code: string;
+  name_en: string;
+  name_hi: string;
+  price_min: number | null;
+  price_max: number | null;
+  active: boolean;
+}
+
+export default function ServicesAdminPage() {
+  const [rows, setRows] = useState<ServiceItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState<ServiceItem | null>(null);
+  const [form, setForm] = useState({
+    code: '',
+    name_en: '',
+    name_hi: '',
+    price_min: '',
+    price_max: '',
+    active: true,
+  });
+  const [msg, setMsg] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await backendRequest<{ items: ServiceItem[] }>('/api/admin/services');
+      setRows(res.items ?? []);
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const startEdit = (s: ServiceItem) => {
+    setEditing(s);
+    setForm({
+      code: s.code,
+      name_en: s.name_en,
+      name_hi: s.name_hi,
+      price_min: s.price_min != null ? String(s.price_min) : '',
+      price_max: s.price_max != null ? String(s.price_max) : '',
+      active: s.active,
+    });
+    setMsg('');
+  };
+
+  const saveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg('');
+    try {
+      const payload = {
+        name_en: form.name_en.trim(),
+        name_hi: form.name_hi.trim() || form.name_en.trim(),
+        price_min: form.price_min.trim() ? Number(form.price_min) : null,
+        price_max: form.price_max.trim() ? Number(form.price_max) : null,
+        active: form.active,
+      };
+      if (editing) {
+        await backendRequest(`/api/admin/services/${encodeURIComponent(editing.code)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await backendRequest('/api/admin/services', {
+          method: 'POST',
+          body: JSON.stringify({ code: form.code.trim(), ...payload }),
+        });
+      }
+      setEditing(null);
+      setForm({ code: '', name_en: '', name_hi: '', price_min: '', price_max: '', active: true });
+      setMsg('Service updated! App mein naya price turant dikhega.');
+      await load();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+
+  const toggleActive = async (s: ServiceItem) => {
+    await backendRequest(`/api/admin/services/${encodeURIComponent(s.code)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active: !s.active }),
+    });
+    await load();
+  };
+
   return (
     <>
-      <div><h1>Services</h1><div className="sub">App ke &quot;Sevayein&quot; tab me yahi dikhti hain. Price range customer ko dikhti hai; final fee request pe set karein.</div></div>
-      {(data ?? []).map((s: Row) => (
-        <form key={s.code} action={updateService} className="card">
-          <input type="hidden" name="code" value={s.code} />
-          <div className="row"><b className="mono">{s.code}</b>
-            <label><input type="checkbox" name="active" defaultChecked={s.active} /> Active</label>
-            <label><input type="checkbox" name="needs_tender" defaultChecked={s.needs_tender} /> Tender se judi</label></div>
-          <div className="row">
-            <input name="name_hi" defaultValue={s.name_hi} placeholder="Naam (Hindi)" style={{ flex: 1 }} />
-            <input name="name_en" defaultValue={s.name_en} placeholder="Name (English)" style={{ flex: 1 }} />
-          </div>
-          <div className="row">
-            <input name="desc_hi" defaultValue={s.desc_hi ?? ''} placeholder="Detail (Hindi)" style={{ flex: 1 }} />
-            <input name="desc_en" defaultValue={s.desc_en ?? ''} placeholder="Detail (English)" style={{ flex: 1 }} />
-          </div>
-          <div className="row">
-            <label>₹ min <input name="price_min" type="number" defaultValue={s.price_min ?? ''} style={{ width: 100 }} /></label>
-            <label>₹ max <input name="price_max" type="number" defaultValue={s.price_max ?? ''} style={{ width: 100 }} /></label>
-            <input name="unit_hi" defaultValue={s.unit_hi ?? ''} placeholder="प्रति टेंडर" style={{ width: 130 }} />
-            <input name="unit_en" defaultValue={s.unit_en ?? ''} placeholder="per tender" style={{ width: 130 }} />
-            <label>Sort <input name="sort" type="number" defaultValue={s.sort} style={{ width: 70 }} /></label>
-            <button>Save</button>
-          </div>
-        </form>
-      ))}
-      <form action={createService} className="card">
-        <h2>Nayi seva jodein</h2>
+      <div>
+        <h1>Services & Prices ({rows.length})</h1>
+        <div className="sub">Yahan se prices aur services update karein — app mein seedha update dikhega</div>
+      </div>
+
+      {msg ? <div className="sub" style={{ fontWeight: 600 }}>{msg}</div> : null}
+
+      <form className="card" onSubmit={saveEdit} style={{ maxWidth: 680, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2>{editing ? `Edit Service: ${editing.code}` : 'Add New Service'}</h2>
         <div className="row">
-          <input name="code" placeholder="code (jaise tds_return)" required />
-          <input name="name_hi" placeholder="Naam (Hindi)" required />
-          <input name="name_en" placeholder="Name (English)" required />
-          <input name="price_min" type="number" placeholder="₹ min" style={{ width: 100 }} />
-          <input name="price_max" type="number" placeholder="₹ max" style={{ width: 100 }} />
-          <label><input type="checkbox" name="needs_tender" /> Tender se judi</label>
-          <button>Jodein</button>
+          {!editing ? (
+            <input
+              placeholder="Code (e.g. gem_audit)"
+              value={form.code}
+              onChange={(e) => setForm({ ...form, code: e.target.value })}
+              required
+              style={{ flex: 1 }}
+            />
+          ) : null}
+          <input
+            placeholder="Name (English)"
+            value={form.name_en}
+            onChange={(e) => setForm({ ...form, name_en: e.target.value })}
+            required
+            style={{ flex: 1 }}
+          />
+          <input
+            placeholder="Name (Hindi)"
+            value={form.name_hi}
+            onChange={(e) => setForm({ ...form, name_hi: e.target.value })}
+            style={{ flex: 1 }}
+          />
+        </div>
+        <div className="row" style={{ alignItems: 'center' }}>
+          <input
+            type="number"
+            placeholder="Min Price ₹"
+            value={form.price_min}
+            onChange={(e) => setForm({ ...form, price_min: e.target.value })}
+            style={{ flex: 1 }}
+          />
+          <input
+            type="number"
+            placeholder="Max Price ₹"
+            value={form.price_max}
+            onChange={(e) => setForm({ ...form, price_max: e.target.value })}
+            style={{ flex: 1 }}
+          />
+          <label className="row" style={{ gap: 6 }}>
+            <input
+              type="checkbox"
+              checked={form.active}
+              onChange={(e) => setForm({ ...form, active: e.target.checked })}
+            />
+            Active in App
+          </label>
+        </div>
+        <div className="row">
+          <button type="submit" className="saffron">{editing ? 'Update Price & Save' : 'Add Service'}</button>
+          {editing ? (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                setEditing(null);
+                setForm({ code: '', name_en: '', name_hi: '', price_min: '', price_max: '', active: true });
+              }}
+            >
+              Cancel
+            </button>
+          ) : null}
         </div>
       </form>
+
+      <table>
+        <thead>
+          <tr><th>Code</th><th>Name (EN)</th><th>Name (HI)</th><th>Price</th><th>Status</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((s) => (
+            <tr key={s.code}>
+              <td className="mono">{s.code}</td>
+              <td><b>{s.name_en}</b></td>
+              <td>{s.name_hi}</td>
+              <td>
+                {s.price_min != null
+                  ? s.price_max && s.price_max !== s.price_min
+                    ? `${inr(s.price_min)}–${inr(s.price_max)}`
+                    : inr(s.price_min)
+                  : '—'}
+              </td>
+              <td>
+                <button type="button" className="ghost" onClick={() => toggleActive(s)}>
+                  <span className={`badge ${s.active ? 'saffron' : ''}`}>{s.active ? 'Active' : 'Off'}</span>
+                </button>
+              </td>
+              <td>
+                <button type="button" onClick={() => startEdit(s)}>Edit Price</button>
+              </td>
+            </tr>
+          ))}
+          {!rows.length ? <tr><td colSpan={6} className="sub">{loading ? 'Loading...' : 'Koi service nahi'}</td></tr> : null}
+        </tbody>
+      </table>
     </>
   );
 }

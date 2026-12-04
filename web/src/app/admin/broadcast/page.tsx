@@ -1,49 +1,88 @@
 'use client';
 import { useState } from 'react';
-import { supabaseBrowser } from '@/lib/supabase-browser';
+import { backendRequest } from '@/lib/backend-api';
 
-export default function Broadcast() {
-  const [segment, setSegment] = useState('trial');
+export default function BroadcastPage() {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [msg, setMsg] = useState('');
+  const [target, setTarget] = useState<'all' | 'msme' | 'consultant'>('all');
   const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
 
-  const call = async (dry: boolean) => {
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
     setBusy(true);
     setMsg('');
-    const { data, error } = await supabaseBrowser().functions.invoke('broadcast', {
-      body: { segment, title, body, dry_run: dry },
-    });
-    setBusy(false);
-    if (error) return setMsg('Error: ' + error.message);
-    setMsg(dry ? `${data.targets} devices par jaayega` : `Push bhej diya: ${data.sent} / ${data.targets}`);
+    try {
+      const res = await backendRequest<{ ok: boolean; recipients: number; sent?: number }>(
+        '/api/admin/broadcast',
+        { method: 'POST', body: JSON.stringify({ title, body, target }) },
+      );
+      setMsg(`Delivered to ${res.sent ?? 0} device(s) across ${res.recipients} user(s)`);
+      setTitle('');
+      setBody('');
+    } catch (e) {
+      setMsg((e as Error).message || 'Failed to send broadcast');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <>
       <div>
-        <h1>Push broadcast (FCM)</h1>
-        <div className="sub">Seedha mobile app users ko Firebase Push Notification bhejein (WhatsApp API ke bina).</div>
+        <h1>Push Broadcast</h1>
+        <div className="sub">Sabhi app users ko push notification bhejein</div>
       </div>
-      <div className="form card">
-        <label>Kisko
-          <select value={segment} onChange={(e) => setSegment(e.target.value)}>
-            <option value="all">Sab customers</option>
-            <option value="trial">Trial wale</option>
-            <option value="paid">Paid</option>
-            <option value="expired">Expired (wapas laane ke liye)</option>
-            <option value="consultant">Consultants</option>
+      <form
+        className="card"
+        onSubmit={send}
+        style={{ maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 14 }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <label className="sub" style={{ fontWeight: 600 }}>Target Audience</label>
+          <select
+            value={target}
+            onChange={(e) => setTarget(e.target.value as 'all' | 'msme' | 'consultant')}
+            style={{ width: '100%' }}
+          >
+            <option value="all">All users</option>
+            <option value="msme">MSME only</option>
+            <option value="consultant">Consultants only</option>
           </select>
-        </label>
-        <label>Notification Title<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Aaj ke naye GeM tenders aa gaye" /></label>
-        <label>Message Body<textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} placeholder="App khol kar aaj ke matched tenders dekhein." /></label>
-        <div className="row">
-          <button onClick={() => call(true)} disabled={busy || !title || !body}>Kitne devices par?</button>
-          <button className="saffron" onClick={() => { if (confirm('Pakka sabko push bhejna hai?')) call(false); }} disabled={busy || !title || !body}>Bhejo</button>
         </div>
-        {msg ? <div className={msg.startsWith('Error') ? 'err' : 'ok'}>{msg}</div> : null}
-      </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <label className="sub" style={{ fontWeight: 600 }}>Notification Title</label>
+          <input
+            placeholder="e.g. Naye GeM Tenders Live Hain"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            style={{ width: '100%' }}
+            required
+          />
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <label className="sub" style={{ fontWeight: 600 }}>Message</label>
+          <textarea
+            placeholder="Apna broadcast message likhein..."
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            rows={4}
+            style={{ width: '100%', resize: 'vertical' }}
+            required
+          />
+        </div>
+
+        {msg ? <div className="sub" style={{ fontWeight: 600 }}>{msg}</div> : null}
+
+        <div>
+          <button className="saffron" disabled={busy} style={{ padding: '10px 20px' }}>
+            {busy ? 'Sending...' : 'Send Broadcast'}
+          </button>
+        </div>
+      </form>
     </>
   );
 }
