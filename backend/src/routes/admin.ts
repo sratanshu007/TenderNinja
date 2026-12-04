@@ -269,7 +269,10 @@ export function registerAdminRoutes(app: FastifyInstance, db: DbClient) {
   app.get('/api/admin/tenders', { preHandler: requireAdmin }, async (_req, reply) => {
     const [tenders, sources] = await Promise.all([
       db.query(`select * from public.tenders order by created_at desc limit 100`),
-      db.query(`select * from public.tender_sources order by code asc`),
+      db.query(
+        `select source_code as code, enabled, display_name, last_ok_at, last_error
+         from public.tender_sources_health order by source_code asc`,
+      ),
     ]);
     return reply.send({ items: tenders.rows, sources: sources.rows });
   });
