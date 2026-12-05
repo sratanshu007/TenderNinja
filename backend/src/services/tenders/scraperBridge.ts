@@ -141,6 +141,11 @@ export async function syncFromScraperService(
     // Service not running (or preferCli mode): run the scraper CLI once and import its JSON directly
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tn-scrape-'));
     const dumpPath = path.join(tmpDir, 'tenders.json');
+    const scraperEnv = { ...process.env };
+    // Never let backend/.env's DATABASE_URL override gem_up_etender_scraper/.env's own DB
+    delete scraperEnv.DATABASE_URL;
+    delete scraperEnv.API_KEY;
+    delete scraperEnv.PORT;
     try {
       await execFileAsync(
         SCRAPER_PYTHON,
@@ -152,9 +157,10 @@ export async function syncFromScraperService(
           '--purge-closed',
           '--dump-json', dumpPath,
         ],
-        { cwd: SCRAPER_DIR, timeout: 600_000, maxBuffer: 10 * 1024 * 1024 },
-      ).catch((err: Error) => {
-        console.warn(`[scraper-cli] exited with error: ${err.message.slice(0, 300)}`);
+        { cwd: SCRAPER_DIR, env: scraperEnv, timeout: 600_000, maxBuffer: 10 * 1024 * 1024 },
+      ).catch((err: { message?: string; stderr?: string }) => {
+        const detail = (err.stderr || err.message || '').trim().slice(-400);
+        console.warn(`[scraper-cli] exited with error: ${detail}`);
       });
       if (existsSync(dumpPath)) {
         const raw = await readFile(dumpPath, 'utf8').catch(() => '[]');
