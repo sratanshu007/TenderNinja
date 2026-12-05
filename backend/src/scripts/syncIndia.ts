@@ -160,6 +160,12 @@ async function main() {
       maxConsecutiveErrors: 2,
     });
     console.log('[sync:india] matched PDF enrichment result:', enriched);
+
+    // 5. Sweep again in case bids closed while matching/PDF enrichment ran
+    const purgedAfter = await purgeClosedTenders(db);
+    if (purgedAfter > 0) {
+      console.log(`[sync:india] removed newly-expired closed tenders=${purgedAfter}`);
+    }
   } finally {
     await db.end();
   }
