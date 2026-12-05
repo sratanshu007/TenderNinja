@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { getPool } from '../db/pool.js';
 import { runWithJobLock } from '../scheduler/cron.js';
-import { DAILY_JOB, gemFetchStatusToday } from '../services/tenders/dailyFetch.js';
+import { DAILY_JOB, gemFetchStatusToday, purgeClosedTenders } from '../services/tenders/dailyFetch.js';
 import { evaluateTenderEligibility } from '../services/tenders/eligibilityEngine.js';
 import { enrichPendingTenders } from '../services/tenders/enrichment.js';
 import { normalizeBusinessProfile } from '../services/tenders/profileExtractor.js';
@@ -16,18 +16,22 @@ function numFlag(name: string, fallback: number): number {
 const hasFlag = (name: string) => process.argv.includes(`--${name}`);
 
 async function main() {
-  // Use single-session Python downloader on Indian IP (avoids redundant un-cookied Node fetch hit per PDF)
+  // Single-session Python downloader on Indian IP (avoids redundant un-cookied Node fetch hit per PDF)
   process.env.PREFER_BID_READER_DOWNLOAD = '1';
 
   const enrichOnly = hasFlag('enrich-only');
   const forceScrape = hasFlag('force');
   const retryRenderFailed = hasFlag('retry-render-failed');
   const limit = Math.min(numFlag('limit', 25), 60);
-  const maxPages = Math.min(numFlag('pages', 2), 5);
+  const maxPages = Math.min(numFlag('pages', 1), 5);
 
   const db = getPool();
   try {
     console.log(`[sync:india] starting (enrichOnly=${enrichOnly}, maxPages=${maxPages}, enrichLimit=${limit})`);
+
+    // 1. Always purge closed/expired tenders first so DB only holds open tenders
+    const purged = await purgeClosedTenders(db);
+    console.log(`[sync:india] removed closed tenders=${purged}`);
 
     const bizRes = await db.query<Record<string, unknown>>(
       `select * from public.businesses where active = true`,
@@ -44,6 +48,7 @@ async function main() {
     );
     console.log(`[sync:india] active businesses=${profiles.length}, unique GeM keywords=${allKeywords.length}`);
 
+    // 2. Fetch fresh open GeM tenders (once per day unless --force)
     if (!enrichOnly && allKeywords.length > 0) {
       const status = await gemFetchStatusToday(db);
       if (status.okToday && !forceScrape) {
@@ -64,7 +69,7 @@ async function main() {
       }
     }
 
-    // Re-score open tenders for all active businesses so matched set stays fresh
+    // 3. Re-score ONLY currently open tenders for active businesses
     const tendersRes = await db.query<{
       id: string;
       source: string;
@@ -86,7 +91,7 @@ async function main() {
               est_value, emd, turnover_req_lakh, experience_req_years,
               mse_exemption, startup_exemption, mse_preference, keywords_hit
        from public.tenders
-       where end_date is null or end_date > now() or created_at > now() - interval '24 hours'
+       where end_date is null or end_date > now()
        order by created_at desc limit 300`,
     );
 
@@ -130,7 +135,7 @@ async function main() {
       }
       totalMatched += bizMatched;
     }
-    console.log(`[sync:india] matched evaluations upserted=${totalMatched}`);
+    console.log(`[sync:india] matched open evaluations upserted=${totalMatched}`);
 
     if (retryRenderFailed) {
       const reset = await db.query(
@@ -146,6 +151,7 @@ async function main() {
       console.log(`[sync:india] reset prior Render-blocked failures=${reset.rowCount ?? 0}`);
     }
 
+    // 4. Enrich ONLY new/unparsed matched open tenders (4.5-7s gap)
     const enriched = await enrichPendingTenders(db, {
       onlyMatched: true,
       limit,

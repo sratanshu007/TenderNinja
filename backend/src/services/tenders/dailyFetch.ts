@@ -10,6 +10,16 @@ export const DAILY_JOB = 'gem-daily-fetch';
 const MAX_FAILED_ATTEMPTS_PER_DAY = 3;
 const RETRY_AFTER_FAILURE_MS = 2 * 60 * 60 * 1000;
 
+/** Removes expired/closed tenders from public.tenders (cascades stale matches/docs; preserves service_requests via ON DELETE SET NULL). */
+export async function purgeClosedTenders(db: DbClient): Promise<number> {
+  const res = await db.query<{ id: string }>(
+    `delete from public.tenders
+     where end_date is not null and end_date < now()
+     returning id`,
+  );
+  return res.rowCount ?? res.rows.length;
+}
+
 export interface DailyStatus {
   okToday: boolean;
   failedToday: number;
@@ -73,11 +83,12 @@ export async function runDailyGemFetch(
   }
 
   const lock = await runWithJobLock(db, DAILY_JOB, 1800, opts.instanceId ?? `backend-${process.pid}`, async () => {
+    const purgedClosed = await purgeClosedTenders(db).catch(() => 0);
     const kwRes = await db.query<{ kw: string }>(
       `select distinct unnest(keywords) as kw from public.businesses where active = true limit 50`,
     );
     const kws = kwRes.rows.map((r) => r.kw).filter(Boolean);
-    if (!kws.length) return { ok: true, keywords: 0, note: 'no business keywords yet' };
+    if (!kws.length) return { ok: true, purgedClosed, keywords: 0, note: 'no business keywords yet' };
 
     // 1. scraper service (if running); 2. GeM listing API as fallback
     const scraper = await syncFromScraperService(db, kws, { maxKeywords: 50 }).catch((e: Error) => ({
@@ -87,7 +98,7 @@ export async function runDailyGemFetch(
     if (!scraper.stored) {
       api = await fetchAndStoreGemTenders(db, kws, 50);
     }
-    return { ok: true, keywords: kws.length, scraper, api };
+    return { ok: true, purgedClosed, keywords: kws.length, scraper, api };
   });
 
   if (!lock.acquired) return { ran: false, reason: 'running_elsewhere' };

@@ -144,9 +144,18 @@ export async function syncFromScraperService(
     try {
       await execFileAsync(
         SCRAPER_PYTHON,
-        ['-m', 'app.cli', 'GEM', '--keywords', kwParam, '--max-pages', String(maxPages), '--headless', '--dump-json', dumpPath],
-        { cwd: SCRAPER_DIR, timeout: 180_000 },
-      ).catch(() => null);
+        [
+          '-m', 'app.cli', 'GEM',
+          '--keywords', kwParam,
+          '--max-pages', String(maxPages),
+          '--headless',
+          '--purge-closed',
+          '--dump-json', dumpPath,
+        ],
+        { cwd: SCRAPER_DIR, timeout: 600_000, maxBuffer: 10 * 1024 * 1024 },
+      ).catch((err: Error) => {
+        console.warn(`[scraper-cli] exited with error: ${err.message.slice(0, 300)}`);
+      });
       if (existsSync(dumpPath)) {
         const raw = await readFile(dumpPath, 'utf8').catch(() => '[]');
         const parsed = JSON.parse(raw) as ScraperTenderRow[];

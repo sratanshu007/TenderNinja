@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import select, update
+from sqlalchemy import delete, or_, select, update
 from app.database import SessionLocal
 from app.models import Tender, ScrapeRun
 from app.normalization import map_fields
@@ -23,6 +23,21 @@ def refresh_statuses(db=None) -> int:
             .where(Tender.closing_date < now, Tender.status == "Active")
             .values(status="Closed")
         )
+        session.commit()
+        return int(res.rowcount or 0)
+
+
+def purge_closed(portal: str | None = None, db=None) -> int:
+    now = datetime.now(timezone.utc)
+    cond = or_(Tender.closing_date < now, Tender.status == "Closed")
+    if portal:
+        cond = cond & (Tender.portal == portal.upper())
+    if db is not None:
+        res = db.execute(delete(Tender).where(cond))
+        db.commit()
+        return int(res.rowcount or 0)
+    with SessionLocal() as session:
+        res = session.execute(delete(Tender).where(cond))
         session.commit()
         return int(res.rowcount or 0)
 
