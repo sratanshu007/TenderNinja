@@ -129,7 +129,11 @@ def list_tenders(
             | Tender.description.ilike(f"%{keyword}%")
             | Tender.tender_id.ilike(f"%{keyword}%")
         )
-    stmt = stmt.order_by(Tender.closing_date.asc().nullslast()).offset(offset).limit(min(max(limit, 1), 500))
+    stmt = (
+        stmt.order_by(Tender.scraped_at.desc().nullslast(), Tender.closing_date.asc().nullslast())
+        .offset(offset)
+        .limit(min(max(limit, 1), 500))
+    )
     return [{c.name: getattr(t, c.name) for c in Tender.__table__.columns} for t in db.scalars(stmt).all()]
 
 
@@ -145,6 +149,14 @@ def get_tender(portal: str, tender_id: str, db: Session = Depends(get_db)):
 def runs(limit: int = 50, db: Session = Depends(get_db)):
     items = db.scalars(select(ScrapeRun).order_by(ScrapeRun.started_at.desc()).limit(min(max(limit, 1), 200))).all()
     return [{c.name: getattr(x, c.name) for c in ScrapeRun.__table__.columns} for x in items]
+
+
+@app.get("/runs/{run_id}", dependencies=[Depends(auth)])
+def get_run(run_id: int, db: Session = Depends(get_db)):
+    item = db.get(ScrapeRun, run_id)
+    if not item:
+        raise HTTPException(404, "Scrape run not found")
+    return {c.name: getattr(item, c.name) for c in ScrapeRun.__table__.columns}
 
 
 @app.get("/export.csv", dependencies=[Depends(require_write_auth)])

@@ -279,8 +279,8 @@ export async function defaultFetchPdfWithFallback(
       continue;
     }
     try {
-      if (env.GEM_PROXY_URL) {
-        throw new PdfHttpError(502, 'Using GEM_PROXY_URL via bid_reader');
+      if (env.GEM_PROXY_URL || process.env.PREFER_BID_READER_DOWNLOAD === '1') {
+        throw new PdfHttpError(502, 'Using bid_reader session download');
       }
       let job = inflight.get(cand.id);
       if (!job) {
@@ -502,7 +502,10 @@ export async function defaultRunPythonParser(opts: {
       const usedId = (reader.source_url || '').match(/showbidDocument\/(\d+)/)?.[1];
       if (reader.ok && usedId) {
         const buf = await readFile(saved).catch(() => null);
-        if (buf) await getPdfStore().put(pdfKey(usedId), buf).catch(() => null);
+        if (buf) {
+          pdfBuffer = buf;
+          await getPdfStore().put(pdfKey(usedId), buf).catch(() => null);
+        }
       }
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => null);

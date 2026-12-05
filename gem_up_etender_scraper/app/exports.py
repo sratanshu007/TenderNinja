@@ -21,8 +21,9 @@ def export_csv(db, portal=None):
 
 def export_json(db, portal=None):
     result=[]
+    json_fields=FIELDS+["raw_data"]
     for obj in rows_for(db,portal):
-        d={k:getattr(obj,k) for k in FIELDS}
+        d={k:getattr(obj,k) for k in json_fields}
         for k,v in d.items():
             if hasattr(v,"isoformat"): d[k]=v.isoformat()
         result.append(d)

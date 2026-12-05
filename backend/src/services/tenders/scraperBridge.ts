@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -86,7 +88,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function syncFromScraperService(
   db: DbClient,
   keywords: string[],
-  opts: { fetcher?: FetchLike; waitMs?: number; pollMs?: number; maxKeywords?: number } = {},
+  opts: { fetcher?: FetchLike; waitMs?: number; pollMs?: number; maxKeywords?: number; maxPages?: number; preferCli?: boolean } = {},
 ): Promise<{ scraped: number; stored: number }> {
   const kws = keywords.map((k) => k.trim()).filter(Boolean).slice(0, opts.maxKeywords ?? 5);
   if (!kws.length) return { scraped: 0, stored: 0 };
@@ -94,48 +96,65 @@ export async function syncFromScraperService(
   const fetcher = opts.fetcher ?? fetch;
   const waitMs = opts.waitMs ?? 10 * 60_000; // daily job: give the scrape up to 10 minutes
   const pollMs = opts.pollMs ?? 2_000;
+  const maxPages = Math.max(1, Math.min(opts.maxPages ?? 3, 10));
   const kwParam = kws.join(',');
   const headers: Record<string, string> = {};
   if (env.SCRAPER_API_KEY) headers['x-api-key'] = env.SCRAPER_API_KEY;
   const baseUrl = env.SCRAPER_URL.replace(/\/$/, '');
 
-  // 1. Start a scrape. The service answers at once with a run_id and works in the background.
-  const started = await fetchJson<{ run_id?: number }>(
-    fetcher,
-    `${baseUrl}/scrape/GEM?keywords=${encodeURIComponent(kwParam)}&max_pages=3&headless=true`,
-    { method: 'POST', headers },
-    10_000,
-  );
-  let scraperReachable = Boolean(started);
+  let scraperReachable = false;
+  let scrapedRows: ScraperTenderRow[] = [];
 
-  // 2. Wait (bounded) for that run to finish, so the rows we read below include it.
-  if (started?.run_id != null) {
-    const deadline = Date.now() + waitMs;
-    while (Date.now() < deadline) {
-      await sleep(pollMs);
-      const runs = await fetchJson<Array<{ id: number; status: string }>>(fetcher, `${baseUrl}/runs?limit=20`, { headers }, 8_000);
-      const run = runs?.find((r) => r.id === started.run_id);
-      if (!run || run.status !== 'running') break;
+  if (!opts.preferCli) {
+    // 1. Start a scrape. The service answers at once with a run_id and works in the background.
+    const started = await fetchJson<{ run_id?: number }>(
+      fetcher,
+      `${baseUrl}/scrape/GEM?keywords=${encodeURIComponent(kwParam)}&max_pages=${maxPages}&headless=true`,
+      { method: 'POST', headers },
+      10_000,
+    );
+    scraperReachable = Boolean(started);
+
+    // 2. Wait (bounded) for that run to finish, so the rows we read below include it.
+    if (started?.run_id != null) {
+      const deadline = Date.now() + waitMs;
+      while (Date.now() < deadline) {
+        await sleep(pollMs);
+        const runs = await fetchJson<Array<{ id: number; status: string }>>(fetcher, `${baseUrl}/runs?limit=20`, { headers }, 8_000);
+        const run = runs?.find((r) => r.id === started.run_id);
+        if (!run || run.status !== 'running') break;
+      }
     }
+
+    // 3. Read the open tenders (the service sorts newest-scraped first).
+    const rows = await fetchJson<ScraperTenderRow[]>(
+      fetcher,
+      `${baseUrl}/tenders?portal=GEM&status=Active&limit=500`,
+      { headers },
+      15_000,
+    );
+    if (rows) scraperReachable = true;
+    scrapedRows = Array.isArray(rows) ? rows : [];
   }
 
-  // 3. Read the open tenders (the service sorts by closing date, so ask for open ones only).
-  const rows = await fetchJson<ScraperTenderRow[]>(
-    fetcher,
-    `${baseUrl}/tenders?portal=GEM&status=Active&limit=500`,
-    { headers },
-    15_000,
-  );
-  if (rows) scraperReachable = true;
-  const scrapedRows = Array.isArray(rows) ? rows : [];
-
   if (!scraperReachable && SCRAPER_PYTHON) {
-    // Service not running: run the scraper CLI once (results land in its DB for the next sync)
-    await execFileAsync(
-      SCRAPER_PYTHON,
-      ['-m', 'app.cli', 'GEM', '--keywords', kwParam, '--max-pages', '1', '--headless'],
-      { cwd: SCRAPER_DIR, timeout: 90_000 },
-    ).catch(() => null);
+    // Service not running (or preferCli mode): run the scraper CLI once and import its JSON directly
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tn-scrape-'));
+    const dumpPath = path.join(tmpDir, 'tenders.json');
+    try {
+      await execFileAsync(
+        SCRAPER_PYTHON,
+        ['-m', 'app.cli', 'GEM', '--keywords', kwParam, '--max-pages', String(maxPages), '--headless', '--dump-json', dumpPath],
+        { cwd: SCRAPER_DIR, timeout: 180_000 },
+      ).catch(() => null);
+      if (existsSync(dumpPath)) {
+        const raw = await readFile(dumpPath, 'utf8').catch(() => '[]');
+        const parsed = JSON.parse(raw) as ScraperTenderRow[];
+        if (Array.isArray(parsed)) scrapedRows = parsed;
+      }
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => null);
+    }
   }
 
   const stored = await storeScraperRows(db, scrapedRows, kws);
