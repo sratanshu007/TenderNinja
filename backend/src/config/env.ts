@@ -37,6 +37,8 @@ const envSchema = z.object({
   RZ_YEARLY_COUNT: z.coerce.number().default(5),
 
   ENABLE_CRON: z.string().default('true'),
+  // When true (or auto-detected on Render without Indian proxy/reader), backend serves only DB/Supabase cache and never hits GeM directly
+  DISABLE_REMOTE_GEM_FETCH: z.string().default(''),
   SCRAPER_URL: z.string().default('http://127.0.0.1:8000'),
   SCRAPER_API_KEY: z.string().default(''),
   // gem_bid_reader (reads GeM bid PDFs); defaults to <repo>/gem_bid_reader and its .venv
@@ -56,3 +58,11 @@ const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>;
 export const env: Env = envSchema.parse(process.env);
+
+/** True when this host (e.g. Render US IP without proxy/remote reader) must not call GeM directly. */
+export function isRemoteGemFetchDisabled(): boolean {
+  const flag = env.DISABLE_REMOTE_GEM_FETCH.trim().toLowerCase();
+  if (flag === 'true' || flag === '1') return true;
+  if (flag === 'false' || flag === '0') return false;
+  return process.env.RENDER === 'true' && !env.GEM_PROXY_URL.trim() && !env.BID_READER_URL.trim();
+}

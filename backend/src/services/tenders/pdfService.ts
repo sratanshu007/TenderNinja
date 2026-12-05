@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { DbClient } from '../../db/pool.js';
-import { env } from '../../config/env.js';
+import { env, isRemoteGemFetchDisabled } from '../../config/env.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import { extractTenderPdfWithGemini } from '../ai/gemini.js';
 import { emptyKey, getPdfStore, pdfKey } from './pdfCache.js';
@@ -276,6 +276,10 @@ export async function defaultFetchPdfWithFallback(
     }
     if (await store.get(emptyKey(cand.id)).catch(() => null)) {
       lastError = new PdfHttpError(422, `GeM document for bid ${cand.id} is empty (cached result)`);
+      continue;
+    }
+    if (isRemoteGemFetchDisabled()) {
+      lastError = new PdfHttpError(503, 'PDF not cached yet — open bid PDF directly on GeM.');
       continue;
     }
     try {
@@ -665,7 +669,7 @@ export async function resolveAuthoritativeBidIds(
   // For RA bids where parent_bid_id is missing or primaryBidId == parentBidId, verify directly against GeM
   const extId = tender?.external_id || (/^GEM\/\d{4}\//i.test(idParam) ? idParam : '');
   // ask GeM only once per tender (parent_checked is saved after the first reading)
-  if (extId && meta.parent_checked !== true && (!primaryBidId || (extId.includes('/R/') && !parentBidId))) {
+  if (!isRemoteGemFetchDisabled() && extId && meta.parent_checked !== true && (!primaryBidId || (extId.includes('/R/') && !parentBidId))) {
     const lookup = deps.lookupGemParent ?? defaultLookupGemParent;
     const live = await lookup(extId).catch(() => ({ bidId: null, parentBidId: null, parentBidNumber: null }));
     if (live.bidId) primaryBidId = live.bidId;
@@ -702,35 +706,53 @@ export async function getOrParseTenderDetails(
   const signed = createSignedPdfToken(idParam, options.userId);
   const signedPdfPath = `/api/tenders/${encodeURIComponent(idParam)}/pdf?uid=${encodeURIComponent(signed.uid)}&exp=${signed.exp}&sig=${signed.sig}`;
 
+  const buildResponseFromDb = (t: TenderRecord, pdfPath: string | null, extraMeta: Record<string, unknown>) => ({
+    tender_id: t.id,
+    external_id: t.external_id,
+    est_value: t.est_value,
+    emd: t.emd,
+    emd_required: (meta.emd_required as boolean | null | undefined) ?? null,
+    turnover_req_lakh: t.turnover_req_lakh,
+    experience_req_years: t.experience_req_years,
+    mse_exemption: t.mse_exemption,
+    startup_exemption: t.startup_exemption,
+    mse_preference: t.mse_preference,
+    past_performance_pct: (meta.past_performance_pct as number | null | undefined) ?? null,
+    bid_offer_validity_days: (meta.bid_offer_validity_days as number | null | undefined) ?? null,
+    ra_qualification_rule: (meta.ra_qualification_rule as string | null | undefined) ?? null,
+    documents: t.documents ?? [],
+    summary_hi: t.summary_hi,
+    summary_en: t.summary_en,
+    parent_bid_id: resolved.parentBidId,
+    parent_bid_number: resolved.parentBidNumber,
+    from_parent_bid: Boolean(meta.from_parent_bid),
+    source_pdf_url: (meta.source_pdf_url as string | undefined) || null,
+    pdf_download_path: pdfPath,
+    extraction_meta: {
+      ...meta,
+      gemini_configured: Boolean(env.GEMINI_API_KEY),
+      ...extraMeta,
+    },
+  });
+
   if (alreadyParsed && tender) {
-    return {
-      tender_id: tender.id,
-      external_id: tender.external_id,
-      est_value: tender.est_value,
-      emd: tender.emd,
-      emd_required: (meta.emd_required as boolean | null | undefined) ?? null,
-      turnover_req_lakh: tender.turnover_req_lakh,
-      experience_req_years: tender.experience_req_years,
-      mse_exemption: tender.mse_exemption,
-      startup_exemption: tender.startup_exemption,
-      mse_preference: tender.mse_preference,
-      past_performance_pct: (meta.past_performance_pct as number | null | undefined) ?? null,
-      bid_offer_validity_days: (meta.bid_offer_validity_days as number | null | undefined) ?? null,
-      ra_qualification_rule: (meta.ra_qualification_rule as string | null | undefined) ?? null,
-      documents: tender.documents ?? [],
-      summary_hi: tender.summary_hi,
-      summary_en: tender.summary_en,
-      parent_bid_id: resolved.parentBidId,
-      parent_bid_number: resolved.parentBidNumber,
-      from_parent_bid: Boolean(meta.from_parent_bid),
-      source_pdf_url: (meta.source_pdf_url as string | undefined) || null,
-      pdf_download_path: signedPdfPath,
-      extraction_meta: {
-        ...meta,
-        cached: true,
-        gemini_configured: Boolean(env.GEMINI_API_KEY),
-      },
-    };
+    return buildResponseFromDb(tender, signedPdfPath, { cached: true });
+  }
+
+  if (!options.force && isRemoteGemFetchDisabled()) {
+    if (!tender) {
+      throw new PdfHttpError(404, 'Tender not synced yet');
+    }
+    const store = getPdfStore();
+    const hasCachedPdf = Boolean(
+      (resolved.primaryBidId && (await store.get(pdfKey(resolved.primaryBidId)).catch(() => null))) ||
+        (resolved.parentBidId && (await store.get(pdfKey(resolved.parentBidId)).catch(() => null))),
+    );
+    return buildResponseFromDb(tender, hasCachedPdf ? signedPdfPath : null, {
+      cached: hasCachedPdf,
+      remote_fetch_disabled: true,
+      pending_sync: true,
+    });
   }
 
   if (!resolved.primaryBidId && !resolved.parentBidId) {

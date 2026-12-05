@@ -249,4 +249,57 @@ describe('GET /api/tenders/:id/details over HTTP', () => {
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
     await app.close();
   });
+
+  it('serves DB details without hitting GeM when DISABLE_REMOTE_GEM_FETCH=true', async () => {
+    const { env } = await import('../src/config/env.js');
+    const { buildApp } = await import('../src/index.js');
+    const { signAccessToken } = await import('../src/middleware/auth.js');
+    const { runDailyGemFetch } = await import('../src/services/tenders/dailyFetch.js');
+    const prevFlag = env.DISABLE_REMOTE_GEM_FETCH;
+    const prevSupa = env.SUPABASE_URL;
+    env.DISABLE_REMOTE_GEM_FETCH = 'true';
+    env.SUPABASE_URL = '';
+    try {
+      const row = {
+        id: '6f1c2c1e-2222-4222-8333-944444444444',
+        source: 'GEM',
+        external_id: 'GEM/2026/B/9809663',
+        title: 'CARTRIDGE FILTER, Ultra Filter',
+        link: 'https://bidplus.gem.gov.in/showbidDocument/9809663',
+        extraction_status: 'pending',
+        extraction_meta: {},
+        raw: {},
+        documents: null,
+      };
+      const { db } = fakeDb([
+        { match: /from public\.businesses where owner_id/, rows: [{ id: 'b1' }] },
+        { match: /from public\.tenders where id = \$1/, rows: [row] },
+        { match: /delete from public\.tenders/, rows: [] },
+      ]);
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+
+      const app = await buildApp(db);
+      const token = await signAccessToken({ id: 'u1', role: 'msme', sessionId: 's1' });
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/tenders/${row.id}/details`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.external_id).toBe('GEM/2026/B/9809663');
+      expect(body.pdf_download_path).toBeNull();
+      expect(body.extraction_meta.remote_fetch_disabled).toBe(true);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      const daily = await runDailyGemFetch(db);
+      expect(daily).toEqual({ ran: false, reason: 'remote_gem_fetch_disabled' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      await app.close();
+    } finally {
+      env.DISABLE_REMOTE_GEM_FETCH = prevFlag;
+      env.SUPABASE_URL = prevSupa;
+    }
+  });
 });

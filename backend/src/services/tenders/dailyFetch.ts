@@ -1,4 +1,4 @@
-import { env } from '../../config/env.js';
+import { env, isRemoteGemFetchDisabled } from '../../config/env.js';
 import type { DbClient } from '../../db/pool.js';
 import { runWithJobLock } from '../../scheduler/cron.js';
 import { enrichPendingTenders } from './enrichment.js';
@@ -77,6 +77,10 @@ export async function runDailyGemFetch(
   db: DbClient,
   opts: { force?: boolean; instanceId?: string; enrich?: boolean; enrichDeps?: PdfServiceDeps } = {},
 ): Promise<DailyFetchResult> {
+  if (!opts.force && isRemoteGemFetchDisabled()) {
+    await purgeClosedTenders(db).catch(() => 0);
+    return { ran: false, reason: 'remote_gem_fetch_disabled' };
+  }
   if (!opts.force) {
     const gate = canFetchNow(await gemFetchStatusToday(db));
     if (!gate.allowed) return { ran: false, reason: gate.reason };
