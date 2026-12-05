@@ -165,8 +165,65 @@ export function validatePdfBuffer(buf: Buffer, contentType: string, url: string)
   }
 }
 
+function isUsableRemoteService(rawUrl: string): string | null {
+  const base = (rawUrl || '').trim().replace(/\/$/, '');
+  if (!base) return null;
+  const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0)(:|\/|$)/i.test(base);
+  if ((env.NODE_ENV === 'production' || env.NODE_ENV === 'test') && isLocal) return null;
+  return base;
+}
+
+async function fetchGemPdfViaBridge(id: string): Promise<{ buffer: Buffer; url: string } | null> {
+  const gemUrl = `https://bidplus.gem.gov.in/showbidDocument/${id}`;
+  const readerBase = isUsableRemoteService(env.BID_READER_URL);
+  const scraperBase = isUsableRemoteService(env.SCRAPER_URL);
+
+  const candidates: Array<{ endpoint: string; headers: Record<string, string> }> = [];
+  if (readerBase) {
+    candidates.push({
+      endpoint: `${readerBase}/pdf?url=${encodeURIComponent(gemUrl)}`,
+      headers: env.BID_READER_API_KEY ? { 'x-api-key': env.BID_READER_API_KEY } : {},
+    });
+  }
+  if (scraperBase) {
+    candidates.push({
+      endpoint: `${scraperBase}/gem-pdf/${encodeURIComponent(id)}`,
+      headers: env.SCRAPER_API_KEY ? { 'x-api-key': env.SCRAPER_API_KEY } : {},
+    });
+  }
+
+  for (const cand of candidates) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 14000);
+    try {
+      const res = await fetch(cand.endpoint, { headers: cand.headers, signal: ctrl.signal });
+      if (!res.ok) {
+        if (res.status === 422) {
+          const msg = await res.text().catch(() => '');
+          if (/0 bytes/i.test(msg)) throw new PdfHttpError(422, `Empty PDF response (0 bytes) from ${gemUrl}`);
+        }
+        continue;
+      }
+      const ctype = res.headers.get('content-type') || '';
+      const buf = Buffer.from(await res.arrayBuffer());
+      validatePdfBuffer(buf, ctype, gemUrl);
+      return { buffer: buf, url: gemUrl };
+    } catch (err) {
+      if (err instanceof PdfHttpError && err.statusCode === 422) throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
 async function downloadGemPdf(id: string): Promise<{ buffer: Buffer; url: string }> {
   const url = `https://bidplus.gem.gov.in/showbidDocument/${id}`;
+  if (isUsableRemoteService(env.BID_READER_URL)) {
+    const bridged = await fetchGemPdfViaBridge(id);
+    if (bridged) return bridged;
+  }
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
@@ -179,10 +236,16 @@ async function downloadGemPdf(id: string): Promise<{ buffer: Buffer; url: string
     validatePdfBuffer(buf, ctype, url);
     return { buffer: buf, url };
   } catch (err) {
-    if ((err as Error)?.name === 'AbortError') {
-      throw new PdfHttpError(504, `GeM bid document ${id} timed out from server — open bid PDF directly on GeM.`);
+    const primaryErr =
+      (err as Error)?.name === 'AbortError'
+        ? new PdfHttpError(504, `GeM bid document ${id} timed out from server — open bid PDF directly on GeM.`)
+        : (err as Error);
+    if (primaryErr instanceof PdfHttpError && primaryErr.statusCode === 422 && /0 bytes/i.test(primaryErr.message)) {
+      throw primaryErr;
     }
-    throw err;
+    const bridged = await fetchGemPdfViaBridge(id).catch(() => null);
+    if (bridged) return bridged;
+    throw primaryErr;
   } finally {
     clearTimeout(timer);
   }
@@ -216,6 +279,9 @@ export async function defaultFetchPdfWithFallback(
       continue;
     }
     try {
+      if (env.GEM_PROXY_URL) {
+        throw new PdfHttpError(502, 'Using GEM_PROXY_URL via bid_reader');
+      }
       let job = inflight.get(cand.id);
       if (!job) {
         job = downloadGemPdf(cand.id).finally(() => inflight.delete(cand.id));
@@ -327,7 +393,12 @@ export async function runBidReader(args: string[], timeoutMs = 60000): Promise<R
       cwd: BID_READER_DIR,
       timeout: timeoutMs,
       maxBuffer: 4 * 1024 * 1024,
-      env: { ...process.env, PYTHONPATH: BID_READER_DIR, PYTHONIOENCODING: 'utf-8' },
+      env: {
+        ...process.env,
+        PYTHONPATH: BID_READER_DIR,
+        PYTHONIOENCODING: 'utf-8',
+        ...(env.GEM_PROXY_URL ? { GEM_PROXY_URL: env.GEM_PROXY_URL } : {}),
+      },
     });
     stdout = out.stdout;
   } catch (err) {
@@ -415,7 +486,11 @@ export async function defaultRunPythonParser(opts: {
       await rm(dir, { recursive: true, force: true }).catch(() => null);
     }
   } else {
-    if (downloadError instanceof PdfHttpError && (downloadError.statusCode === 422 || downloadError.statusCode === 504)) {
+    if (
+      downloadError instanceof PdfHttpError &&
+      ((downloadError.statusCode === 422 && /0 bytes|cached result/i.test(downloadError.message)) ||
+        (downloadError.statusCode === 504 && !env.GEM_PROXY_URL))
+    ) {
       throw downloadError;
     }
     const dir = await mkdtemp(path.join(os.tmpdir(), 'tn-bid-'));
@@ -423,7 +498,7 @@ export async function defaultRunPythonParser(opts: {
     const args = ['--url', opts.url, '--save-to', saved];
     if (opts.fallbackUrl) args.push('--fallback-url', opts.fallbackUrl);
     try {
-      reader = await runBidReader(args, 12000);
+      reader = await runBidReader(args, 15000);
       const usedId = (reader.source_url || '').match(/showbidDocument\/(\d+)/)?.[1];
       if (reader.ok && usedId) {
         const buf = await readFile(saved).catch(() => null);

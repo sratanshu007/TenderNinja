@@ -42,6 +42,10 @@ const envSchema = z.object({
   // gem_bid_reader (reads GeM bid PDFs); defaults to <repo>/gem_bid_reader and its .venv
   BID_READER_DIR: z.string().default(''),
   BID_READER_PYTHON: z.string().default(''),
+  // Optional remote gem_bid_reader HTTP service (hosted on an Indian IP) & optional Indian proxy URL
+  BID_READER_URL: z.string().default(''),
+  BID_READER_API_KEY: z.string().default(''),
+  GEM_PROXY_URL: z.string().default(''),
   ENRICH_BATCH: z.coerce.number().default(100),
   // GeM bid PDFs are kept after the first download: Supabase Storage bucket, or this folder if Supabase is not set
   PDF_CACHE_BUCKET: z.string().default('tender-pdfs'),

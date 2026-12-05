@@ -23,7 +23,7 @@ def _check_url(url: str):
         raise ValueError(f"URL not allowed: {url} (allowed hosts: {', '.join(ALLOWED_HOSTS)})")
 
 
-def download_pdf(url: str, timeout: int = 60) -> bytes:
+def download_pdf(url: str, timeout: int = 12) -> bytes:
     _check_url(url)
     data = _with_requests(url, timeout)
     if data and data.lstrip().startswith(b"%PDF"):
@@ -35,9 +35,16 @@ def download_pdf(url: str, timeout: int = 60) -> bytes:
     raise RuntimeError("GeM did not return a PDF for this link (blocked, removed, or needs a login)")
 
 
+def _proxy_url() -> str:
+    return (os.getenv("GEM_PROXY_URL") or os.getenv("HTTPS_PROXY") or os.getenv("HTTP_PROXY") or "").strip()
+
+
 def _with_requests(url, timeout):
     try:
         s = requests.Session()
+        proxy = _proxy_url()
+        if proxy:
+            s.proxies.update({"http": proxy, "https": proxy})
         s.headers.update({"User-Agent": UA, "Accept": "application/pdf,*/*"})
         s.get("https://bidplus.gem.gov.in/all-bids", timeout=timeout)  # picks up session cookies
         r = s.get(url, timeout=timeout, allow_redirects=True)
@@ -55,8 +62,12 @@ def _with_browser(url, timeout):
     except ImportError:
         return None
     channel = os.getenv("BROWSER_CHANNEL") or None
+    proxy = _proxy_url()
+    launch_opts = {"headless": True, "channel": channel}
+    if proxy:
+        launch_opts["proxy"] = {"server": proxy}
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, channel=channel)
+        browser = p.chromium.launch(**launch_opts)
         try:
             ctx = browser.new_context(accept_downloads=True)
             page = ctx.new_page()

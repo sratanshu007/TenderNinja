@@ -1,7 +1,9 @@
 import logging
+import os
 import secrets
 import threading
 from contextlib import asynccontextmanager
+import requests
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -161,3 +163,31 @@ def json_export(portal: str | None = None, db: Session = Depends(get_db)):
         media_type="application/json",
         headers={"Content-Disposition": "attachment; filename=tenders.json"},
     )
+
+
+_GEM_PDF_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
+
+@app.get("/gem-pdf/{bid_id}", dependencies=[Depends(auth)])
+def fetch_gem_pdf(bid_id: str):
+    if not bid_id.isdigit():
+        raise HTTPException(400, "bid_id must be numeric")
+    base = settings.gem_base_url.rstrip("/")
+    target = f"{base}/showbidDocument/{bid_id}"
+    s = requests.Session()
+    proxy = (os.getenv("GEM_PROXY_URL") or os.getenv("HTTPS_PROXY") or os.getenv("HTTP_PROXY") or "").strip()
+    if proxy:
+        s.proxies.update({"http": proxy, "https": proxy})
+    s.headers.update({"User-Agent": _GEM_PDF_UA, "Accept": "application/pdf,*/*"})
+    try:
+        s.get(f"{base}/all-bids", timeout=10)
+        r = s.get(target, timeout=12, allow_redirects=True)
+    except requests.RequestException as exc:
+        raise HTTPException(502, f"GeM request failed: {exc}")
+    if r.status_code != 200:
+        raise HTTPException(502, f"GeM returned HTTP {r.status_code}")
+    if len(r.content) == 0:
+        raise HTTPException(422, f"Empty PDF response (0 bytes) from {target}")
+    if not r.content.lstrip().startswith(b"%PDF"):
+        raise HTTPException(422, f"Invalid PDF document from {target}")
+    return Response(content=r.content, media_type="application/pdf")

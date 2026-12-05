@@ -16,6 +16,7 @@ import time
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 
 from bid_reader.extract import extract_conditions
 from bid_reader.fetch import download_pdf
@@ -44,6 +45,19 @@ def auth(x_api_key: str | None = Header(default=None), authorization: str | None
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/pdf", dependencies=[Depends(auth)])
+def raw_pdf_from_url(url: str = Query(..., description="GeM bid document link")):
+    try:
+        data = download_pdf(url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, f"Could not download the bid document: {exc}")
+    if len(data) > MAX_PDF_BYTES:
+        raise HTTPException(413, "PDF too large")
+    return Response(content=data, media_type="application/pdf")
 
 
 @app.get("/conditions", dependencies=[Depends(auth)])
