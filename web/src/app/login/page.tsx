@@ -42,7 +42,10 @@ export default function Login() {
   return (
     <div className="login">
       <form className="card" onSubmit={submit}>
-        <h1>TenderNinja Admin</h1>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <img src="/logo.png" alt="TenderNinja" width={38} height={38} style={{ borderRadius: '50%' }} />
+          <h1 style={{ margin: 0 }}>TenderNinja Admin</h1>
+        </div>
         <p className="sub">Admin email & password se login karein</p>
         <input
           type="email"

@@ -28,7 +28,7 @@ export default async function ClientReport({ params, searchParams }: { params: P
   return (
     <div className="report">
       <header className="report-head">
-        <div className="brand"><i>TN</i> TenderNinja</div>
+        <div className="brand"><img src="/logo.png" alt="TenderNinja" className="brand-logo" /> TenderNinja</div>
         <a href={`?lang=${lang === 'hi' ? 'en' : 'hi'}`} className="lang">{lang === 'hi' ? 'English' : 'हिंदी'}</a>
       </header>
       {!r ? <div className="card"><p>{t.bad}</p></div> : (

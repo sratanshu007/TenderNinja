@@ -4,7 +4,9 @@ import type { PublicSettings } from '@/lib/site';
 export function SiteHeader() {
   return (
     <header className="site-head">
-      <Link href="/" className="brand-dark"><i>TN</i> TenderNinja</Link>
+      <Link href="/" className="brand-dark">
+        <img src="/logo.png" alt="TenderNinja" className="brand-logo" /> TenderNinja
+      </Link>
       <nav>
         <Link href="/#pricing">Pricing</Link>
         <Link href="/subscribe">Plan / Autopay</Link>

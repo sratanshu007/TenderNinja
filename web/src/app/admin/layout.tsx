@@ -36,7 +36,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     return (
       <div className="shell">
         <aside className="side">
-          <div className="brand"><i>TN</i> TenderNinja</div>
+          <div className="brand"><img src="/logo.png" alt="TenderNinja" className="brand-logo" /> TenderNinja</div>
           {NAV.map(([href, label]) => <Link key={href} href={href}>{label}</Link>)}
           <form action="/auth/signout" method="post"><button className="ghost">Logout</button></form>
         </aside>
@@ -62,7 +62,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <div className="shell">
       <aside className="side">
-        <div className="brand"><i>TN</i> TenderNinja</div>
+        <div className="brand"><img src="/logo.png" alt="TenderNinja" className="brand-logo" /> TenderNinja</div>
         {NAV.map(([href, label]) => <Link key={href} href={href}>{label}</Link>)}
         <form action="/auth/signout" method="post"><button className="ghost">Logout</button></form>
       </aside>
