@@ -13,7 +13,11 @@ export async function geminiJson<T = Record<string, unknown>>(
 
   const primary = options.model || env.GEMINI_MODEL;
   const models = Array.from(
-    new Set([primary, options.fallbackModel, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter((m): m is string => Boolean(m && m.trim()))),
+    new Set(
+      [primary, options.fallbackModel, 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-3.7-flash'].filter(
+        (m): m is string => Boolean(m && m.trim()),
+      ),
+    ),
   );
 
   const userText = typeof user === 'string' ? user : JSON.stringify(user);
@@ -51,7 +55,8 @@ export async function geminiJson<T = Record<string, unknown>>(
       };
       const raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
       const cleaned = raw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-      return JSON.parse(cleaned || '{}') as T;
+      const jsonSlice = cleaned.startsWith('{') ? cleaned : (cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned);
+      return JSON.parse(jsonSlice || '{}') as T;
     } catch (err) {
       lastErr = err as Error;
     }
@@ -87,7 +92,7 @@ export async function extractTenderPdfWithGemini(title: string, text: string, pd
     PDF_EXTRACTION_PROMPT,
     `TITLE: ${title}\n\nDOCUMENT EXTRACT:\n${text.slice(0, 12000)}`,
     {
-      maxTokens: 1500,
+      maxTokens: 4096,
       model: env.GEMINI_PDF_MODEL,
       fallbackModel: env.GEMINI_MODEL,
       pdfBase64,
