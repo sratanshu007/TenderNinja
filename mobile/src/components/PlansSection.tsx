@@ -1,9 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { Alert, Linking, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { InAppPaymentModal, type InvoiceRow } from '@/components/InAppPaymentModal';
 import { Badge, Button, Card } from '@/components/ui';
-import { backendFetch, backendPublicFetch } from '@/lib/backendApi';
+import { backendPublicFetch } from '@/lib/backendApi';
 import { baseLang } from '@/lib/languages';
 import { useSession } from '@/lib/session';
 import type { Plan } from '@/lib/supabase';
@@ -69,11 +70,17 @@ const FALLBACK_PLANS: AppPlan[] = [
   },
 ];
 
-export function PlansSection({ title = 'Choose Your Plan' }: { title?: string }) {
+export function PlansSection({
+  title = 'Choose Your Plan',
+  onPaymentSuccess,
+}: {
+  title?: string;
+  onPaymentSuccess?: (inv: InvoiceRow) => void;
+}) {
   const { lang, features } = useSession();
   const isHi = baseLang(lang) === 'hi';
   const [plans, setPlans] = useState<AppPlan[]>(FALLBACK_PLANS);
-  const [payingCode, setPayingCode] = useState<string | null>(null);
+  const [checkoutPlan, setCheckoutPlan] = useState<AppPlan | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -84,28 +91,6 @@ export function PlansSection({ title = 'Choose Your Plan' }: { title?: string })
         .catch(() => null);
     }, []),
   );
-
-  const payWithRazorpay = async (plan: AppPlan) => {
-    if (plan.razorpay_url) {
-      Linking.openURL(plan.razorpay_url).catch((e) =>
-        Alert.alert('Error', (e as Error)?.message || 'Unable to open Razorpay'),
-      );
-      return;
-    }
-    setPayingCode(plan.code);
-    try {
-      const res = await backendFetch<{ url: string }>('/api/billing/razorpay-link', {
-        method: 'POST',
-        body: JSON.stringify({ plan_code: plan.code }),
-      });
-      if (!res?.url) throw new Error('Payment link not received');
-      await Linking.openURL(res.url);
-    } catch (e) {
-      Alert.alert('Razorpay', (e as Error)?.message || 'Unable to start Razorpay payment');
-    } finally {
-      setPayingCode(null);
-    }
-  };
 
   return (
     <View style={{ gap: 12, marginTop: 8 }}>
@@ -187,13 +172,17 @@ export function PlansSection({ title = 'Choose Your Plan' }: { title?: string })
               icon={isCurrent ? 'checkmark-circle-outline' : 'card-outline'}
               variant={isPopular ? 'saffron' : 'primary'}
               disabled={Boolean(isCurrent)}
-              loading={payingCode === p.code}
-              onPress={() => payWithRazorpay(p)}
+              onPress={() => setCheckoutPlan(p)}
               style={{ marginTop: 4 }}
             />
           </Card>
         );
       })}
+      <InAppPaymentModal
+        plan={checkoutPlan}
+        onClose={() => setCheckoutPlan(null)}
+        onSuccess={onPaymentSuccess}
+      />
     </View>
   );
 }

@@ -3,6 +3,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
+import { InvoicesSection } from '@/components/InvoicesSection';
 import { PlansSection } from '@/components/PlansSection';
 import { SupportModal } from '@/components/SupportModal';
 import { Button, Card, Header, Screen } from '@/components/ui';
@@ -22,6 +23,7 @@ export default function MyPlan() {
   const { t, lang, features, hasAccess, refresh, profile } = useSession();
   const [plans, setPlans] = useState<PlanRow[]>([]);
   const [supportOpen, setSupportOpen] = useState(false);
+  const [invRefresh, setInvRefresh] = useState(0);
 
   useFocusEffect(useCallback(() => {
     refresh();
@@ -78,7 +80,8 @@ export default function MyPlan() {
         </Card>
       ) : null}
 
-      <PlansSection title={t('allPackages')} />
+      <PlansSection title={t('allPackages')} onPaymentSuccess={() => setInvRefresh((k) => k + 1)} />
+      <InvoicesSection refreshKey={invRefresh} />
 
       <Card>
         <Text style={font.small}>{t('planHelp')}</Text>

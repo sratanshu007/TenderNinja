@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { env, getEnvPlans } from '../config/env.js';
+import { env, getEnvPlans, type EnvPlan } from '../config/env.js';
 import type { DbClient } from '../db/pool.js';
 import { requireAuth } from '../middleware/auth.js';
-import { razorpayRequest } from '../services/billing/razorpay.js';
+import { razorpayRequest, verifyRazorpaySignature } from '../services/billing/razorpay.js';
 
 const businessInputSchema = z.object({
   name: z.string().min(1).max(160),
@@ -190,9 +190,223 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
     return reply.send({ ok: true });
   });
 
+  let invoicesReady = false;
+  async function ensureInvoicesTable() {
+    if (invoicesReady) return;
+    await db.query(`
+      create table if not exists public.invoices (
+        id uuid primary key default gen_random_uuid(),
+        invoice_number text unique not null,
+        profile_id uuid not null references public.profiles(id) on delete cascade,
+        plan_code text not null,
+        plan_name text not null,
+        amount_inr integer not null,
+        razorpay_order_id text,
+        razorpay_payment_id text,
+        status text not null default 'paid',
+        created_at timestamptz not null default now()
+      )
+    `);
+    invoicesReady = true;
+  }
+
+  async function finalizeVerifiedPayment(opts: {
+    profileId: string;
+    plan: EnvPlan;
+    orderId: string;
+    paymentId: string;
+  }) {
+    await ensureInvoicesTable();
+    const existing = await db.query(
+      `select * from public.invoices where razorpay_payment_id = $1 or (razorpay_order_id = $2 and status = 'paid') limit 1`,
+      [opts.paymentId, opts.orderId],
+    );
+    if (existing.rows[0]) {
+      return existing.rows[0];
+    }
+
+    const days = opts.plan.billing === 'yearly' ? 365 : 30;
+    const periodEnd = new Date(Date.now() + days * 86400_000).toISOString();
+
+    await db.query(
+      `insert into public.subscriptions (profile_id, tier, status, plan_code, current_period_end, client_limit, cancel_at_period_end)
+       values ($1, $2, 'active', $3, $4, $5, false)`,
+      [opts.profileId, opts.plan.tier, opts.plan.code, periodEnd, opts.plan.client_limit],
+    );
+
+    const invNo = `TN-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`;
+    const invRes = await db.query(
+      `insert into public.invoices (invoice_number, profile_id, plan_code, plan_name, amount_inr, razorpay_order_id, razorpay_payment_id, status)
+       values ($1, $2, $3, $4, $5, $6, $7, 'paid')
+       returning *`,
+      [invNo, opts.profileId, opts.plan.code, opts.plan.name_en, Math.round(opts.plan.price_inr), opts.orderId, opts.paymentId],
+    );
+
+    await db.query(
+      `insert into public.notifications (profile_id, type, channel, status, payload)
+       values ($1, 'payment_success', 'in_app', 'sent', $2::jsonb)`,
+      [
+        opts.profileId,
+        JSON.stringify({
+          title: 'Payment Successful! 🎉',
+          body: `Your ${opts.plan.name_en} plan (₹${opts.plan.price_inr}) is now active. Invoice ${invNo} is ready.`,
+          invoice_number: invNo,
+          plan_code: opts.plan.code,
+        }),
+      ],
+    );
+
+    return invRes.rows[0];
+  }
+
   app.get('/api/plans', async (_req, reply) => {
     const envPlans = getEnvPlans();
     return reply.send({ items: envPlans });
+  });
+
+  app.post('/api/billing/razorpay-order', { preHandler: requireAuth }, async (req, reply) => {
+    const parsed = z.object({ plan_code: z.string().min(1).max(60) }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'plan_code is required' });
+
+    const plan = getEnvPlans().find((p) => p.code === parsed.data.plan_code);
+    if (!plan) return reply.code(404).send({ error: 'Plan not found' });
+
+    if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) {
+      if (env.RAZORPAY_PAYMENT_URL.trim()) {
+        return reply.send({ mode: 'payment_url', url: env.RAZORPAY_PAYMENT_URL.trim(), plan });
+      }
+      return reply.code(400).send({
+        error: 'Razorpay is not configured yet. Set RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in backend .env.',
+      });
+    }
+
+    const profRes = await db.query<{ full_name: string | null; phone: string | null }>(
+      `select full_name, phone from public.profiles where id = $1 limit 1`,
+      [req.authUser!.id],
+    );
+    const prof = profRes.rows[0];
+    const phoneDigits = (prof?.phone ?? '').replace(/\D/g, '');
+    const contact = phoneDigits.length >= 10 ? `+91${phoneDigits.slice(-10)}` : '';
+    const amountPaise = Math.max(100, Math.round(plan.price_inr * 100));
+
+    const order = await razorpayRequest<{ id: string; amount: number; currency: string }>('/orders', 'POST', {
+      amount: amountPaise,
+      currency: 'INR',
+      receipt: `tn_${Date.now()}`,
+      notes: { profile_id: req.authUser!.id, plan_code: plan.code, tier: plan.tier },
+    });
+
+    const link = await razorpayRequest<{ id: string; short_url: string }>('/payment_links', 'POST', {
+      amount: amountPaise,
+      currency: 'INR',
+      description: `TenderNinja ${plan.name_en} (${plan.billing})`,
+      customer: {
+        name: prof?.full_name || 'TenderNinja User',
+        ...(contact ? { contact: `+91${phoneDigits.slice(-10)}` } : {}),
+      },
+      notes: { profile_id: req.authUser!.id, plan_code: plan.code, order_id: order.id },
+      notify: { sms: false, email: false },
+      reminder_enable: false,
+    }).catch(() => null);
+
+    return reply.send({
+      mode: 'order',
+      key_id: env.RAZORPAY_KEY_ID,
+      order_id: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      payment_link_url: link?.short_url ?? null,
+      payment_link_id: link?.id ?? null,
+      customer: { name: prof?.full_name || 'TenderNinja User', contact },
+      plan,
+    });
+  });
+
+  app.post('/api/billing/razorpay-verify', { preHandler: requireAuth }, async (req, reply) => {
+    const schema = z.object({
+      plan_code: z.string().min(1),
+      razorpay_order_id: z.string().min(1),
+      razorpay_payment_id: z.string().min(1),
+      razorpay_signature: z.string().min(1),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid verification payload' });
+
+    const { plan_code, razorpay_order_id, razorpay_payment_id, razorpay_signature } = parsed.data;
+    const plan = getEnvPlans().find((p) => p.code === plan_code);
+    if (!plan) return reply.code(404).send({ error: 'Plan not found' });
+
+    const ok = verifyRazorpaySignature(
+      `${razorpay_order_id}|${razorpay_payment_id}`,
+      razorpay_signature,
+      env.RAZORPAY_KEY_SECRET,
+    );
+    if (!ok) {
+      return reply.code(400).send({ error: 'Payment signature verification failed' });
+    }
+
+    const invoice = await finalizeVerifiedPayment({
+      profileId: req.authUser!.id,
+      plan,
+      orderId: razorpay_order_id,
+      paymentId: razorpay_payment_id,
+    });
+
+    return reply.send({ ok: true, invoice });
+  });
+
+  app.get('/api/billing/order-status', { preHandler: requireAuth }, async (req, reply) => {
+    const { order_id: orderId, plan_code: planCode, payment_link_id: linkId } = req.query as {
+      order_id?: string;
+      plan_code?: string;
+      payment_link_id?: string;
+    };
+    if (!planCode) return reply.code(400).send({ error: 'plan_code is required' });
+    const plan = getEnvPlans().find((p) => p.code === planCode);
+    if (!plan) return reply.code(404).send({ error: 'Plan not found' });
+
+    if (linkId && env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET) {
+      const linkInfo = await razorpayRequest<{ status: string; payments?: { payment_id: string; status: string }[] }>(
+        `/payment_links/${encodeURIComponent(linkId)}`,
+      ).catch(() => null);
+      const paidPayment = linkInfo?.payments?.find((p) => p.status === 'captured' || p.status === 'authorized');
+      if (linkInfo?.status === 'paid' || paidPayment) {
+        const invoice = await finalizeVerifiedPayment({
+          profileId: req.authUser!.id,
+          plan,
+          orderId: orderId || linkId,
+          paymentId: paidPayment?.payment_id || linkId,
+        });
+        return reply.send({ paid: true, invoice });
+      }
+    }
+
+    if (orderId && env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET) {
+      const paymentsRes = await razorpayRequest<{ items?: { id: string; status: string }[] }>(
+        `/orders/${encodeURIComponent(orderId)}/payments`,
+      ).catch(() => ({ items: [] }));
+      const captured = paymentsRes.items?.find((p) => p.status === 'captured' || p.status === 'authorized');
+      if (captured) {
+        const invoice = await finalizeVerifiedPayment({
+          profileId: req.authUser!.id,
+          plan,
+          orderId,
+          paymentId: captured.id,
+        });
+        return reply.send({ paid: true, invoice });
+      }
+    }
+
+    return reply.send({ paid: false });
+  });
+
+  app.get('/api/invoices', { preHandler: requireAuth }, async (req, reply) => {
+    await ensureInvoicesTable();
+    const res = await db.query(
+      `select * from public.invoices where profile_id = $1 order by created_at desc limit 50`,
+      [req.authUser!.id],
+    );
+    return reply.send({ items: res.rows });
   });
 
   app.post('/api/billing/razorpay-link', { preHandler: requireAuth }, async (req, reply) => {
