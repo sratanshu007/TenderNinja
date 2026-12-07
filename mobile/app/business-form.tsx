@@ -17,6 +17,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Button, Logo, Progress, Select, Toggle } from '@/components/ui';
 import { backendFetch } from '@/lib/backendApi';
 import { RX, upper } from '@/lib/format';
+import { GEM_PRODUCT_GROUPS } from '@/lib/gemProducts';
 import { GEM_SERVICE_GROUPS } from '@/lib/gemServices';
 import { useSession } from '@/lib/session';
 import type { Business, PastOrder } from '@/lib/supabase';
@@ -37,28 +38,12 @@ const COMPANY_TYPES = [
 ] as const;
 
 const GEM_CATEGORIES: { name: string; icon: string; type: 'Products' | 'Services' }[] = [
-  // Products
-  { name: 'IT & Electronics', icon: '💻', type: 'Products' },
-  { name: 'Office & Stationery', icon: '📎', type: 'Products' },
-  { name: 'Medical & Healthcare', icon: '🏥', type: 'Products' },
-  { name: 'Electrical & Solar', icon: '⚡', type: 'Products' },
-  { name: 'Furniture & Fixtures', icon: '🪑', type: 'Products' },
-  { name: 'Vehicles & EVs', icon: '🚚', type: 'Products' },
-  { name: 'Safety & PPE Gear', icon: '🦺', type: 'Products' },
-  { name: 'Construction Materials', icon: '🧱', type: 'Products' },
-  // Services (from GeM Service Categories)
+  ...GEM_PRODUCT_GROUPS.map((g) => ({ name: g.name, icon: g.icon, type: 'Products' as const })),
   ...GEM_SERVICE_GROUPS.map((g) => ({ name: g.name, icon: g.icon, type: 'Services' as const })),
 ];
 
 const CATEGORY_KEYWORDS: Record<string, string[]> = {
-  'IT & Electronics': ['Laptops & Desktops', 'CCTV & Surveillance', 'Printers & Scanners', 'Networking Switches', 'Biometric Attendance', 'UPS & Inverters', 'Smart Interactive Panels', 'Servers & Storage', 'LED Displays'],
-  'Office & Stationery': ['Photocopier Paper (A4)', 'Toner & Cartridges', 'Files & Folders', 'Shredders & Laminators', 'Whiteboards & Notice Boards', 'ID Cards & Lanyards', 'Desk Organizers', 'Stamp & Seals'],
-  'Medical & Healthcare': ['Diagnostic Kits', 'Hospital Beds & Stretchers', 'Surgical Consumables', 'Medical Oxygen & Cylinders', 'ICU Monitors', 'Pathology Lab Equipment', 'Wheelchairs & Mobility', 'Dental Chairs'],
-  'Electrical & Solar': ['Solar Rooftop Plants', 'Solar Street Lights', 'LED Flood & Street Lights', 'HT/LT Cables & Wiring', 'Distribution Transformers', 'DG Sets & Generators', 'Split & Window ACs', 'Electrical Panels & Switchgear'],
-  'Furniture & Fixtures': ['Executive Office Chairs', 'Modular Workstations', 'Steel Almirahs & Lockers', 'Classroom Desks & Benches', 'Conference Tables', 'Waiting Area Sofas', 'Library Racks & Shelving', 'Laboratory Tables'],
-  'Vehicles & EVs': ['E-Rickshaws & EVs', 'Ambulances & Utility Vans', 'Forklifts & Material Handling', 'Tyres & Auto Spare Parts', 'GPS Tracking Devices', 'Electric Scooters & Carts', 'Tractor & Agri Vehicles', 'Fire Tender Vehicles'],
-  'Safety & PPE Gear': ['Fire Extinguishers', 'PPE Kits & Sanitizers', 'Safety Helmets & Shoes', 'Reflective Jackets', 'Uniforms & Raincoats', 'Traffic Cones & Barricades', 'First Aid Kits', 'Gas Detectors & Alarms'],
-  'Construction Materials': ['Interlocking Paver Blocks', 'Cement & TMT Steel Bars', 'Waterproofing Chemicals', 'HDPE & PVC Pipes', 'Sanitary & Plumbing Fittings', 'Paints & Primers', 'Prefab Portacabins', 'Bitumen & Aggregates'],
+  ...Object.fromEntries(GEM_PRODUCT_GROUPS.map((g) => [g.name, g.products])),
   ...Object.fromEntries(GEM_SERVICE_GROUPS.map((g) => [g.name, g.services])),
 };
 
@@ -113,14 +98,12 @@ export default function BusinessForm() {
   // Screen 3
   const [upNotify, setUpNotify] = useState(false);
   // Screen 4
-  const [offeringType, setOfferingType] = useState<OfferingType>('Both');
+  const [offeringType, setOfferingType] = useState<OfferingType>('Products');
   const [catFilter, setCatFilter] = useState('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>(['IT & Electronics']);
   // Screen 5
   const [selectedKeywords, setSelectedKeywords] = useState<string[]>([]);
-  const [kwSearch, setKwSearch] = useState('');
-  const [kwTab, setKwTab] = useState('All');
-  const [dropdownGroup, setDropdownGroup] = useState<string>(GEM_SERVICE_GROUPS[0].name);
+  const [dropdownGroup, setDropdownGroup] = useState<string>('');
   // Screen 6
   const [turnoverLakh, setTurnoverLakh] = useState<number>(300);
   const [expYears, setExpYears] = useState<number>(2);
@@ -169,20 +152,6 @@ export default function BusinessForm() {
     if (editing.notes && GOVT_ORDER_SLABS.includes(editing.notes)) setPastOrders(editing.notes);
   }, [editing, profile, kwLimit]);
 
-  const keywordPool = useMemo(() => {
-    const out: { keyword: string; category: string }[] = [];
-    const seen = new Set<string>();
-    for (const cat of selectedCategories) {
-      for (const kw of CATEGORY_KEYWORDS[cat] ?? []) {
-        if (!seen.has(kw)) {
-          seen.add(kw);
-          out.push({ keyword: kw, category: cat });
-        }
-      }
-    }
-    return out;
-  }, [selectedCategories]);
-
   const filteredCategories = useMemo(() => {
     const q = catFilter.trim().toLowerCase();
     return GEM_CATEGORIES.filter((c) => {
@@ -191,15 +160,6 @@ export default function BusinessForm() {
       return typeOk && qOk;
     });
   }, [catFilter, offeringType]);
-
-  const filteredKeywords = useMemo(() => {
-    const q = kwSearch.trim().toLowerCase();
-    return keywordPool.filter((k) => {
-      const tabOk = kwTab === 'All' || k.category === kwTab;
-      const qOk = !q || k.keyword.toLowerCase().includes(q);
-      return tabOk && qOk;
-    });
-  }, [keywordPool, kwTab, kwSearch]);
 
   const dropdownGroupOptions = useMemo(() => {
     const allowedCats = GEM_CATEGORIES.filter((c) => offeringType === 'Both' || c.type === offeringType);
@@ -210,12 +170,12 @@ export default function BusinessForm() {
     return prioritized.map((c) => ({
       value: c.name,
       label: `${c.icon} ${c.name}`,
-      sub: `${(CATEGORY_KEYWORDS[c.name] ?? []).length} ${c.type === 'Services' ? 'services' : 'items'}`,
+      sub: `${c.type === 'Services' ? 'Service' : 'Product'} • ${(CATEGORY_KEYWORDS[c.name] ?? []).length} keywords`,
     }));
   }, [offeringType, selectedCategories]);
 
   const activeDropdownGroup = useMemo(() => {
-    if (dropdownGroupOptions.some((o) => o.value === dropdownGroup)) return dropdownGroup;
+    if (dropdownGroup && dropdownGroupOptions.some((o) => o.value === dropdownGroup)) return dropdownGroup;
     return dropdownGroupOptions[0]?.value ?? '';
   }, [dropdownGroupOptions, dropdownGroup]);
 
@@ -231,18 +191,17 @@ export default function BusinessForm() {
 
   const selectGroupFromDropdown = (groupName: string) => {
     setDropdownGroup(groupName);
-    setKwTab(groupName);
     setSelectedCategories((cur) => (cur.includes(groupName) ? cur : [...cur, groupName]));
   };
 
   const changeOfferingType = (role: OfferingType) => {
     setOfferingType(role);
+    setDropdownGroup('');
     const allowed = new Set(GEM_CATEGORIES.filter((c) => role === 'Both' || c.type === role).map((c) => c.name));
     const nextCats = selectedCategories.filter((c) => allowed.has(c));
     setSelectedCategories(nextCats);
     const validKws = new Set(nextCats.flatMap((c) => CATEGORY_KEYWORDS[c] ?? []));
     setSelectedKeywords((kws) => kws.filter((k) => validKws.has(k)));
-    if (kwTab !== 'All' && !nextCats.includes(kwTab)) setKwTab('All');
   };
 
   const toggleCategory = (name: string) => {
@@ -250,7 +209,6 @@ export default function BusinessForm() {
       const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name];
       const valid = new Set(next.flatMap((c) => CATEGORY_KEYWORDS[c] ?? []));
       setSelectedKeywords((kws) => kws.filter((k) => valid.has(k)));
-      if (kwTab !== 'All' && !next.includes(kwTab)) setKwTab('All');
       return next;
     });
   };
@@ -365,13 +323,13 @@ export default function BusinessForm() {
         }
         const saved = editing
           ? await backendFetch<{ item: { id: string } }>(`/api/businesses/${encodeURIComponent(editing.id)}`, {
-              method: 'PATCH',
-              body: JSON.stringify(row),
-            })
+            method: 'PATCH',
+            body: JSON.stringify(row),
+          })
           : await backendFetch<{ item: { id: string } }>('/api/businesses', {
-              method: 'POST',
-              body: JSON.stringify(row),
-            });
+            method: 'POST',
+            body: JSON.stringify(row),
+          });
         bizId = saved.item.id;
       }
 
@@ -689,59 +647,44 @@ export default function BusinessForm() {
                     </Pressable>
                   ) : (
                     <View key={`slot-${idx}`} style={styles.kwSlotEmpty}>
-                      <Text style={{ color: colors.sub, fontSize: 11, fontWeight: '600' }}>Slot {idx + 1} • Tap below</Text>
+                      <Text style={{ color: colors.sub, fontSize: 11, fontWeight: '600' }}>Slot {idx + 1} • Select below</Text>
                     </View>
                   );
                 })}
               </View>
 
-              <View style={{ gap: 10 }}>
+              <View style={{ gap: 12 }}>
                 <Select
-                  label="1. Select Category / Service Group"
+                  label={
+                    offeringType === 'Products'
+                      ? '1. Select Product Category'
+                      : offeringType === 'Services'
+                        ? '1. Select Service Group'
+                        : '1. Select Product Category / Service Group'
+                  }
                   value={activeDropdownGroup}
                   options={dropdownGroupOptions}
-                  placeholder="Select group..."
-                  searchPlaceholder="Search group..."
+                  placeholder={offeringType === 'Products' ? 'Select product category...' : 'Select group...'}
+                  searchPlaceholder="Search category or group..."
                   onChange={selectGroupFromDropdown}
                 />
                 <Select
-                  label={`2. Select from ${activeDropdownGroup || 'Group'}`}
+                  label={`2. Select from ${activeDropdownGroup || 'Category'}`}
                   value=""
+                  selectedValues={selectedKeywords}
                   options={dropdownServiceOptions}
-                  placeholder={`Choose service / keyword (${dropdownServiceOptions.length})...`}
-                  searchPlaceholder="Search services in this group..."
+                  placeholder={
+                    offeringType === 'Products'
+                      ? `Choose product keyword (${dropdownServiceOptions.length})...`
+                      : `Choose keyword (${dropdownServiceOptions.length})...`
+                  }
+                  searchPlaceholder={
+                    offeringType === 'Products'
+                      ? 'Search product keywords...'
+                      : 'Search keywords in this group...'
+                  }
                   onChange={toggleKeyword}
                 />
-              </View>
-
-              <TextInput
-                value={kwSearch}
-                onChangeText={setKwSearch}
-                placeholder="Search keywords (e.g. CCTV, Solar, AMC)..."
-                placeholderTextColor={colors.sub}
-                style={styles.input}
-              />
-
-              {selectedCategories.length > 1 ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                  {['All', ...selectedCategories].map((tab) => (
-                    <Pressable key={tab} onPress={() => setKwTab(tab)} style={[styles.tabPill, kwTab === tab && { backgroundColor: colors.navy }]}>
-                      <Text style={{ fontSize: 11, fontWeight: '700', color: kwTab === tab ? colors.white : colors.sub }}>{tab}</Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              ) : null}
-
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {filteredKeywords.map((item) => {
-                  const active = selectedKeywords.includes(item.keyword);
-                  return (
-                    <Pressable key={item.keyword} onPress={() => toggleKeyword(item.keyword)} style={[styles.kwChip, active && styles.selectCardSaffron]}>
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: colors.navy }}>{item.keyword}</Text>
-                      <Ionicons name={active ? 'checkmark-circle' : 'add'} size={16} color={active ? colors.saffron : colors.sub} />
-                    </Pressable>
-                  );
-                })}
               </View>
             </View>
           )}
@@ -755,38 +698,29 @@ export default function BusinessForm() {
                   <Text style={styles.sub}>Matches you with tenders where you meet technical eligibility</Text>
                 </View>
 
-                <View>
-                  <Text style={styles.label}>Annual Turnover</Text>
-                  <View style={styles.wrapRow}>
-                    {TURNOVER_SLABS.map((s) => (
-                      <Pressable key={s.label} onPress={() => setTurnoverLakh(s.lakh)} style={[styles.pill, turnoverLakh === s.lakh && styles.pillNavy]}>
-                        <Text style={[styles.pillTxt, turnoverLakh === s.lakh && { color: colors.white }]}>{s.label}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
+                <Select
+                  label="Annual Turnover"
+                  value={String(turnoverLakh)}
+                  options={TURNOVER_SLABS.map((s) => ({ value: String(s.lakh), label: s.label }))}
+                  placeholder="Select annual turnover..."
+                  onChange={(v) => setTurnoverLakh(Number(v))}
+                />
 
-                <View>
-                  <Text style={styles.label}>Years in Operation</Text>
-                  <View style={styles.wrapRow}>
-                    {EXP_SLABS.map((s) => (
-                      <Pressable key={s.label} onPress={() => setExpYears(s.years)} style={[styles.pill, expYears === s.years && styles.pillNavy]}>
-                        <Text style={[styles.pillTxt, expYears === s.years && { color: colors.white }]}>{s.label}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
+                <Select
+                  label="Years in Operation"
+                  value={String(expYears)}
+                  options={EXP_SLABS.map((s) => ({ value: String(s.years), label: s.label }))}
+                  placeholder="Select years of experience..."
+                  onChange={(v) => setExpYears(Number(v))}
+                />
 
-                <View>
-                  <Text style={styles.label}>Past Govt. / GeM Supply Experience</Text>
-                  <View style={styles.wrapRow}>
-                    {GOVT_ORDER_SLABS.map((s) => (
-                      <Pressable key={s} onPress={() => setPastOrders(s)} style={[styles.pill, pastOrders === s && styles.pillNavy]}>
-                        <Text style={[styles.pillTxt, pastOrders === s && { color: colors.white }]}>{s}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
+                <Select
+                  label="Past Govt. / GeM Supply Experience"
+                  value={pastOrders}
+                  options={GOVT_ORDER_SLABS.map((s) => ({ value: s, label: s }))}
+                  placeholder="Select past Govt. orders..."
+                  onChange={setPastOrders}
+                />
 
                 {pastOrders !== 'None / First-time' ? (
                   <View style={styles.pastDetailsCard}>
@@ -795,14 +729,13 @@ export default function BusinessForm() {
                       <View style={styles.boostTag}><Text style={styles.boostTagText}>BOOSTS MATCH</Text></View>
                     </View>
 
-                    <Text style={styles.subLabel}>Highest Single Govt. / GeM Order Value</Text>
-                    <View style={styles.wrapRow}>
-                      {HIGHEST_ORDER_SLABS.map((v) => (
-                        <Pressable key={v} onPress={() => setHighestOrder(v)} style={[styles.miniPill, highestOrder === v && styles.pillNavy]}>
-                          <Text style={[styles.miniPillTxt, highestOrder === v && { color: colors.white }]}>{v}</Text>
-                        </Pressable>
-                      ))}
-                    </View>
+                    <Select
+                      label="Highest Single Govt. / GeM Order Value"
+                      value={highestOrder}
+                      options={HIGHEST_ORDER_SLABS.map((v) => ({ value: v, label: v }))}
+                      placeholder="Select highest order value..."
+                      onChange={setHighestOrder}
+                    />
 
                     <Text style={styles.subLabel}>Govt. Buyers Supplied To</Text>
                     <View style={styles.wrapRow}>
@@ -1101,8 +1034,6 @@ const styles = StyleSheet.create({
   kwCounterText: { fontSize: 11, fontWeight: '800', color: colors.saffron },
   kwSlotFilled: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.saffron, paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.sm },
   kwSlotEmpty: { borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border, backgroundColor: colors.white, paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.sm },
-  tabPill: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14 },
-  kwChip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.white, borderWidth: 2, borderColor: colors.border, paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.md },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   pill: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18 },
   pillNavy: { backgroundColor: colors.navy, borderColor: colors.navy },
