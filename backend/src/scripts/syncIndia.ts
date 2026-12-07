@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { env } from '../config/env.js';
 import { getPool } from '../db/pool.js';
 import { runWithJobLock } from '../scheduler/cron.js';
 import { DAILY_JOB, gemFetchStatusToday, purgeClosedTenders } from '../services/tenders/dailyFetch.js';
@@ -18,6 +19,7 @@ const hasFlag = (name: string) => process.argv.includes(`--${name}`);
 async function main() {
   // Single-session Python downloader on Indian IP (avoids redundant un-cookied Node fetch hit per PDF)
   process.env.PREFER_BID_READER_DOWNLOAD = '1';
+  env.DISABLE_REMOTE_GEM_FETCH = 'false';
 
   const enrichOnly = hasFlag('enrich-only');
   const forceScrape = hasFlag('force');

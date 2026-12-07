@@ -3,7 +3,9 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '../src/config/env.js';
 import type { DbClient } from '../src/db/pool.js';
+env.DISABLE_REMOTE_GEM_FETCH = 'false';
 import { enrichPendingTenders } from '../src/services/tenders/enrichment.js';
 import { gemDateToIso } from '../src/services/tenders/gem.js';
 import {

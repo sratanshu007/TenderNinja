@@ -153,8 +153,8 @@ export default function BusinessForm() {
     setBusinessName(editing.name || '');
     if (editing.firm_type) setCompanyType(editing.firm_type);
     if (editing.keywords?.length) setSelectedKeywords(editing.keywords.slice(0, kwLimit));
-    if (editing.turnover_lakh != null) setTurnoverLakh(editing.turnover_lakh);
-    if (editing.experience_years != null) setExpYears(editing.experience_years);
+    if (editing.turnover_lakh != null) setTurnoverLakh(Number(editing.turnover_lakh));
+    if (editing.experience_years != null) setExpYears(Number(editing.experience_years));
     setIsMse(Boolean(editing.is_mse));
     if (editing.msme_category === 'small') setMsmeCat('Small');
     else if (editing.msme_category === 'medium') setMsmeCat('Medium');
@@ -165,7 +165,7 @@ export default function BusinessForm() {
     const certs = editing.certifications ?? [];
     setIsIso(certs.length > 0);
     setIsoStandards(certs);
-    setMaxValueLakh(editing.max_value_lakh ?? null);
+    setMaxValueLakh(editing.max_value_lakh != null ? Number(editing.max_value_lakh) : null);
     if (editing.notes && GOVT_ORDER_SLABS.includes(editing.notes)) setPastOrders(editing.notes);
   }, [editing, profile, kwLimit]);
 

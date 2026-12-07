@@ -122,7 +122,7 @@ export function Row({ label, value, icon }: { label: string; value: string; icon
     <View style={s.row}>
       {icon ? <Ionicons name={icon} size={16} color={colors.sub} /> : null}
       <Text style={[font.small, { flex: 1 }]}>{label}</Text>
-      <Text style={[font.body, { fontWeight: '600', flexShrink: 1, textAlign: 'right' }]}>{value}</Text>
+      <Text style={[font.body, { fontWeight: '600', maxWidth: '58%', textAlign: 'right' }]}>{value}</Text>
     </View>
   );
 }
