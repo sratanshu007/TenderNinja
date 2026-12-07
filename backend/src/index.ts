@@ -22,7 +22,7 @@ export async function buildApp(
   supportDeps: SupportRouteDeps = {},
 ) {
   validateGeminiStartupConfig();
-  const app = Fastify({ logger: env.NODE_ENV !== 'test' });
+  const app = Fastify({ logger: env.NODE_ENV !== 'test', trustProxy: true });
 
   await app.register(helmet);
   await app.register(cors, {
@@ -33,8 +33,9 @@ export async function buildApp(
     credentials: true,
   });
   await app.register(rateLimit, {
-    max: 120,
+    max: 300,
     timeWindow: '1 minute',
+    keyGenerator: (req) => req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || req.ip,
   });
 
   const db = dbOverride ?? getPool();
