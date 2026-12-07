@@ -3,6 +3,7 @@ import * as Notifications from 'expo-notifications';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Modal, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { AppPlan } from '@/components/PlansSection';
 import { Badge, Button, Card } from '@/components/ui';
 import { backendFetch } from '@/lib/backendApi';
@@ -34,17 +35,6 @@ type OrderInit = {
   customer?: { name?: string; contact?: string };
 };
 
-// Optional WebView support when running in Expo Go or a build with react-native-webview
-function getOptionalWebView(): React.ComponentType<Record<string, unknown>> | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require('react-native-webview');
-    return mod?.WebView ?? null;
-  } catch {
-    return null;
-  }
-}
-
 export function InAppPaymentModal({
   plan,
   onClose,
@@ -61,7 +51,6 @@ export function InAppPaymentModal({
   const [invoice, setInvoice] = useState<InvoiceRow | null>(null);
   const [busy, setBusy] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const WebViewComp = getOptionalWebView();
 
   useEffect(() => {
     setStage('summary');
@@ -109,18 +98,16 @@ export function InAppPaymentModal({
         body: JSON.stringify({ plan_code: plan.code }),
       });
       setOrder(res);
-      if (res.mode === 'order' && WebViewComp && res.key_id && res.order_id) {
+      if ((res.mode === 'order' && res.key_id && res.order_id) || res.url || res.payment_link_url) {
         setStage('checkout');
-      } else {
-        const payUrl = res.payment_link_url || res.url;
-        if (!payUrl) throw new Error('Unable to start Razorpay checkout');
-        setStage('waiting');
-        await Linking.openURL(payUrl);
         if (res.order_id || res.payment_link_id) {
+          if (pollRef.current) clearInterval(pollRef.current);
           pollRef.current = setInterval(() => {
             checkOrderStatus(res, true);
           }, 3500);
         }
+      } else {
+        throw new Error('Unable to start Razorpay checkout');
       }
     } catch (e) {
       Alert.alert('Razorpay', (e as Error)?.message || 'Could not start payment');
@@ -154,7 +141,7 @@ export function InAppPaymentModal({
     }
   };
 
-  const handleWebViewMessage = async (event: { nativeEvent?: { data?: string } }) => {
+  const handleWebViewMessage = async (event: WebViewMessageEvent) => {
     const raw = event?.nativeEvent?.data;
     if (!raw) return;
     try {
@@ -240,14 +227,42 @@ export function InAppPaymentModal({
         </View>
 
         <View style={{ flex: 1, backgroundColor: colors.bg }}>
-          {stage === 'checkout' && WebViewComp && checkoutHtml ? (
-            <WebViewComp
-              source={{ html: checkoutHtml }}
-              onMessage={handleWebViewMessage}
-              javaScriptEnabled
-              domStorageEnabled
-              style={{ flex: 1 }}
-            />
+          {stage === 'checkout' && (checkoutHtml || order?.url || order?.payment_link_url) ? (
+            <View style={{ flex: 1 }}>
+              <WebView
+                source={checkoutHtml ? { html: checkoutHtml, baseUrl: 'https://checkout.razorpay.com' } : { uri: (order?.url || order?.payment_link_url)! }}
+                originWhitelist={['*']}
+                onMessage={handleWebViewMessage}
+                onShouldStartLoadWithRequest={(req) => {
+                  const u = req.url || '';
+                  if (/^(upi|tez|phonepe|paytmmp|gpay|bhim|credpay):\/\//i.test(u)) {
+                    Linking.openURL(u).catch(() => null);
+                    return false;
+                  }
+                  return true;
+                }}
+                javaScriptEnabled
+                domStorageEnabled
+                startInLoadingState
+                renderLoading={() => (
+                  <View style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
+                    <ActivityIndicator size="large" color={colors.navy} />
+                  </View>
+                )}
+                style={{ flex: 1 }}
+              />
+              {(order?.order_id || order?.payment_link_id) ? (
+                <View style={{ padding: 12, backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.border }}>
+                  <Button
+                    title={isHi ? 'भुगतान हो गया? Verify करें' : "Paid? Tap to Verify"}
+                    variant="saffron"
+                    loading={busy}
+                    icon="checkmark-circle-outline"
+                    onPress={() => checkOrderStatus(order, false)}
+                  />
+                </View>
+              ) : null}
+            </View>
           ) : stage === 'verifying' ? (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14 }}>
               <ActivityIndicator size="large" color={colors.navy} />
