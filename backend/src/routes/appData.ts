@@ -199,7 +199,34 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
     return reply.send({ items: res.rows });
   });
 
+const DEFAULT_SERVICES = [
+  { code: 'bid_filing', name_hi: 'बिड सेवा: टेंडर हम भरेंगे', name_en: 'Bid Seva: we file your bid', desc_hi: 'डॉक्युमेंट जांच, तकनीकी और फाइनेंशियल बिड पोर्टल पर अपलोड', desc_en: 'Document check, technical and financial bid uploaded on the portal', price_min: 1599, price_max: 2999, unit_hi: 'प्रति टेंडर', unit_en: 'per tender', icon: 'hand-right-outline', needs_tender: true, sort: 1 },
+  { code: 'gem_registration', name_hi: 'GeM सेलर रजिस्ट्रेशन', name_en: 'GeM seller registration', desc_hi: 'GeM पर नया अकाउंट, प्रोफ़ाइल और बैंक वेरिफ़िकेशन', desc_en: 'New GeM account, profile and bank verification', price_min: 999, price_max: 1999, unit_hi: 'एक बार', unit_en: 'one time', icon: 'receipt-outline', needs_tender: false, sort: 2 },
+  { code: 'gem_catalog', name_hi: 'GeM प्रोडक्ट कैटलॉग लिस्टिंग', name_en: 'GeM product catalogue listing', desc_hi: 'प्रोडक्ट/सर्विस GeM पर लिस्ट और अप्रूव कराना', desc_en: 'List and get products/services approved on GeM', price_min: 499, price_max: 999, unit_hi: 'प्रति प्रोडक्ट', unit_en: 'per product', icon: 'pricetags-outline', needs_tender: false, sort: 3 },
+  { code: 'vendor_assessment', name_hi: 'GeM वेंडर असेसमेंट (OEM)', name_en: 'GeM vendor assessment (OEM)', desc_hi: 'OEM के लिए QCI वेंडर असेसमेंट की तैयारी और फ़ाइलिंग', desc_en: 'Prepare and file the QCI vendor assessment for OEMs', price_min: 2999, price_max: 5999, unit_hi: 'एक बार', unit_en: 'one time', icon: 'shield-checkmark-outline', needs_tender: false, sort: 4 },
+  { code: 'dsc', name_hi: 'डिजिटल सिग्नेचर (DSC Class 3)', name_en: 'Digital signature (DSC Class 3)', desc_hi: 'टेंडर के लिए Class 3 DSC, 2 साल वैलिडिटी', desc_en: 'Class 3 DSC for tenders, 2-year validity', price_min: 1499, price_max: 2499, unit_hi: 'एक बार', unit_en: 'one time', icon: 'key-outline', needs_tender: false, sort: 5 },
+  { code: 'emd_bg', name_hi: 'EMD / बैंक गारंटी सहायता', name_en: 'EMD / bank guarantee help', desc_hi: 'EMD छूट, बैंक गारंटी फ़ॉर्मेट और बैंक से बात', desc_en: 'EMD exemption, bank guarantee format and bank coordination', price_min: 999, price_max: 2499, unit_hi: 'प्रति टेंडर', unit_en: 'per tender', icon: 'wallet-outline', needs_tender: true, sort: 6 },
+  { code: 'price_analysis', name_hi: 'L1 प्राइस एनालिसिस', name_en: 'L1 price analysis', desc_hi: 'पुराने रिज़ल्ट देखकर सही रेट सुझाव', desc_en: 'Suggested rate based on past results', price_min: 999, price_max: 1999, unit_hi: 'प्रति टेंडर', unit_en: 'per tender', icon: 'bar-chart-outline', needs_tender: true, sort: 7 },
+  { code: 'iso_cert', name_hi: 'ISO / BIS सर्टिफ़िकेशन सहायता', name_en: 'ISO / BIS certification help', desc_hi: 'ISO 9001, 14001, BIS आदि के लिए कंसल्टिंग', desc_en: 'Consulting for ISO 9001, 14001, BIS and more', price_min: 4999, price_max: 14999, unit_hi: 'प्रति सर्टिफ़िकेट', unit_en: 'per certificate', icon: 'ribbon-outline', needs_tender: false, sort: 8 },
+  { code: 'expert_call', name_hi: 'टेंडर एक्सपर्ट से कॉल', name_en: 'Call with a tender expert', desc_hi: '30 मिनट कॉल: शर्तें, डॉक्युमेंट, रणनीति', desc_en: '30-minute call: conditions, documents, strategy', price_min: 499, price_max: 999, unit_hi: 'प्रति कॉल', unit_en: 'per call', icon: 'call-outline', needs_tender: false, sort: 9 },
+];
+
+let servicesSeeded = false;
+async function ensureDefaultServices(db: DbClient) {
+  if (servicesSeeded) return;
+  for (const s of DEFAULT_SERVICES) {
+    await db.query(
+      `insert into public.services (code, name_hi, name_en, desc_hi, desc_en, price_min, price_max, unit_hi, unit_en, icon, needs_tender, sort, active)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true)
+       on conflict (code) do nothing`,
+      [s.code, s.name_hi, s.name_en, s.desc_hi, s.desc_en, s.price_min, s.price_max, s.unit_hi, s.unit_en, s.icon, s.needs_tender, s.sort],
+    );
+  }
+  servicesSeeded = true;
+}
+
   app.get('/api/services', async (_req, reply) => {
+    await ensureDefaultServices(db).catch(() => null);
     const res = await db.query(
       `select * from public.services where active = true order by sort asc`,
     );
@@ -225,11 +252,39 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
       return reply.code(400).send({ error: 'Invalid service request payload' });
     }
     const d = parsed.data;
+    try {
+      await ensureDefaultServices(db);
+    } catch (err) {
+      req.log.warn({ err }, 'ensureDefaultServices failed');
+    }
+
+    // Verify business belongs to user (or exists)
+    const bizRes = await db.query<{ id: string }>(
+      `select id from public.businesses where id = $1 limit 1`,
+      [d.business_id],
+    );
+    if (!bizRes.rows[0]) {
+      return reply.code(400).send({ error: 'Business profile not found. Please save your business profile first.' });
+    }
+
+    // Ensure tender_id exists in public.tenders if provided, otherwise null to avoid FK 500
+    let validTenderId: string | null = null;
+    if (d.tender_id) {
+      const tRes = await db.query<{ id: string }>(`select id from public.tenders where id = $1 limit 1`, [d.tender_id]);
+      if (tRes.rows[0]) validTenderId = tRes.rows[0].id;
+    }
+
+    // Ensure service_code exists in public.services
+    const svcRes = await db.query<{ code: string }>(`select code from public.services where code = $1 limit 1`, [d.service_code]);
+    if (!svcRes.rows[0]) {
+      return reply.code(400).send({ error: `Unknown service: ${d.service_code}` });
+    }
+
     const res = await db.query(
       `insert into public.service_requests (service_code, business_id, tender_id, requested_by, customer_note)
        values ($1, $2, $3, $4, $5)
        returning *`,
-      [d.service_code, d.business_id, d.tender_id ?? null, req.authUser!.id, d.customer_note ?? null],
+      [d.service_code, d.business_id, validTenderId, req.authUser!.id, d.customer_note ?? null],
     );
     return reply.code(201).send({ item: res.rows[0] });
   });

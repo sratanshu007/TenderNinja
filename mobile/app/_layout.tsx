@@ -85,7 +85,7 @@ export default function RootLayout() {
             <Stack.Screen name="login" options={{ headerShown: false }} />
             <Stack.Screen name="verify" options={{ title: '' }} />
             <Stack.Screen name="onboarding" options={{ headerShown: false }} />
-            <Stack.Screen name="business-form" options={{ title: '' }} />
+            <Stack.Screen name="business-form" options={{ headerShown: false }} />
             <Stack.Screen name="clients" options={{ title: '' }} />
             <Stack.Screen name="about" options={{ title: '' }} />
             <Stack.Screen name="documents" options={{ title: '' }} />

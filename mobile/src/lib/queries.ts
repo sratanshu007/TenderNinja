@@ -153,12 +153,27 @@ const TEST_MATCHES: Match[] = [
   },
 ];
 
+const DEMO_OVERRIDES_KEY = 'ts.demoMatchOverrides';
+
+async function getDemoOverrides(): Promise<Record<string, Partial<Pick<Match, 'status' | 'feedback' | 'note'>>>> {
+  try {
+    const raw = await AsyncStorage.getItem(DEMO_OVERRIDES_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
 /** Feed (plan restrictions server pe lagti hain: summary/score plan me na ho to null aata hai) */
 export async function fetchFeed(businessId: string, statuses: string[] | null = null) {
   if (businessId === 'dev-biz-1') {
-    const raw = await AsyncStorage.getItem(`ts.devMatches.${businessId}`);
+    const [raw, overrides] = await Promise.all([
+      AsyncStorage.getItem(`ts.devMatches.${businessId}`),
+      getDemoOverrides(),
+    ]);
     const liveSaved: Match[] = raw ? (JSON.parse(raw) as Match[]) : [];
-    const baseList = liveSaved.length ? [...liveSaved, ...TEST_MATCHES] : TEST_MATCHES;
+    const demoMerged = TEST_MATCHES.map((m) => (overrides[m.id] ? { ...m, ...overrides[m.id] } : m));
+    const baseList = liveSaved.length ? [...liveSaved, ...demoMerged] : demoMerged;
     const items = statuses
       ? baseList.filter((m) => statuses.includes(m.status))
       : baseList.filter((m) => m.status !== 'skipped');
@@ -170,7 +185,8 @@ export async function fetchFeed(businessId: string, statuses: string[] | null = 
     const items = statuses ? saved.filter((m) => statuses.includes(m.status)) : saved.filter((m) => m.status !== 'skipped');
     return { features: { active: true, tier: 'trial', summary: true, score: true, corrigendum: true } as Features, items };
   }
-  const res = await backendFetch<{ items: Match[] }>(`/api/tenders/feed?business_id=${encodeURIComponent(businessId)}`);
+  const q = statuses?.length ? `&statuses=${encodeURIComponent(statuses.join(','))}` : '';
+  const res = await backendFetch<{ items: Match[] }>(`/api/tenders/feed?business_id=${encodeURIComponent(businessId)}${q}`);
   const all = res.items ?? [];
   const items = statuses ? all.filter((m) => statuses.includes(m.status)) : all;
   return { features: null, items };
@@ -370,7 +386,9 @@ export async function findLiveDevMatches(biz: Business, fallbackWebUrl: string):
 
 export async function fetchMatch(id: string) {
   if (id.startsWith('demo-')) {
-    const item = TEST_MATCHES.find((m) => m.id === id) ?? TEST_MATCHES[0];
+    const base = TEST_MATCHES.find((m) => m.id === id) ?? TEST_MATCHES[0];
+    const overrides = await getDemoOverrides();
+    const item = overrides[base.id] ? { ...base, ...overrides[base.id] } : base;
     return { features: { active: true, tier: 'trial', summary: true, score: true, corrigendum: true } as Features, item };
   }
   if (id.startsWith('live-')) {
@@ -389,6 +407,30 @@ export async function fetchMatch(id: string) {
     `/api/matches/${encodeURIComponent(id)}`,
   );
   return { features: d.features ?? null, item: d.item ?? null };
+}
+
+export async function updateMatchStatusOrNote(
+  match: Match,
+  patch: { status?: Match['status']; feedback?: -1 | 0 | 1; note?: string | null },
+) {
+  if (match.id.startsWith('demo-')) {
+    const overrides = await getDemoOverrides();
+    overrides[match.id] = { ...(overrides[match.id] ?? {}), ...patch };
+    await AsyncStorage.setItem(DEMO_OVERRIDES_KEY, JSON.stringify(overrides));
+    return;
+  }
+  if (match.id.startsWith('live-')) {
+    const key = `ts.devMatches.${match.business_id}`;
+    const raw = await AsyncStorage.getItem(key);
+    const list: Match[] = raw ? (JSON.parse(raw) as Match[]) : [];
+    const next = list.map((item) => (item.id === match.id ? { ...item, ...patch } : item));
+    await AsyncStorage.setItem(key, JSON.stringify(next));
+    return;
+  }
+  await backendFetch(`/api/matches/${encodeURIComponent(match.id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
 }
 
 /** "1.2.0" >= "1.10.0"? */

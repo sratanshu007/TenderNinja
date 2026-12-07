@@ -2,13 +2,13 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, Text, View } from 'react-native';
-import { DaysLeft, sourceLabel, VerdictBadge } from '@/components/TenderCard';
+import { DaysLeft, parseMatchReason, sourceLabel, VerdictBadge } from '@/components/TenderCard';
 import { Badge, Button, Card, Chip, Empty, Field, Loading, Row, Screen, ScoreRing } from '@/components/ui';
 import { backendFetch, resolveBackendUrl } from '@/lib/backendApi';
 import { baseLang } from '@/lib/languages';
 import { fetchServices, requestService, svcName, svcPrice } from '@/lib/services';
 import { dateIN, inr } from '@/lib/format';
-import { fetchMatch } from '@/lib/queries';
+import { fetchMatch, updateMatchStatusOrNote } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { Features, Match, Service } from '@/lib/supabase';
 import { colors, font, radius } from '@/lib/theme';
@@ -181,7 +181,16 @@ export default function TenderDetail() {
   const yn = (v: boolean | null) => (v == null ? t('unknown') : v ? t('yes') : t('no'));
   const bl = baseLang(lang);
   const summary = tr?.summary ?? (bl === 'hi' ? (td.summary_hi ?? td.summary_en) : (td.summary_en ?? td.summary_hi));
+  const fallbackSummaryLines = [
+    td.title ? `• ${bl === 'hi' ? 'सामान/सेवा' : 'Item'}: ${td.title}` : null,
+    td.quantity ? `• ${bl === 'hi' ? 'मात्रा' : 'Quantity'}: ${/^\d+$/.test(String(td.quantity).trim()) ? Number(td.quantity).toLocaleString('en-IN') : td.quantity}` : null,
+    (td.department || td.organisation) ? `• ${bl === 'hi' ? 'खरीदार' : 'Buyer'}: ${td.department || td.organisation}` : null,
+    td.est_value != null ? `• ${bl === 'hi' ? 'अनुमानित मूल्य' : 'Estimated Value'}: ${inr(td.est_value, lang)}` : null,
+    td.emd != null ? `• EMD: ${inr(td.emd, lang)}` : null,
+  ].filter(Boolean) as string[];
+  const displaySummary = summary || (fallbackSummaryLines.length ? fallbackSummaryLines.join('\n') : null);
   const reason = tr?.reason ?? ((bl === 'hi' ? m.reason_hi : m.reason_en) ?? m.reason_hi);
+  const parsedReason = parseMatchReason(reason, m.verdict, bl === 'hi');
   const rawPortal = td.link ?? (td.source === 'GEM' ? `https://bidplus.gem.gov.in/all-bids` : td.source === 'UP' ? 'https://etender.up.nic.in/nicgep/app' : null);
   const backendBase = resolveBackendUrl();
   const gemDocLink = td.link?.match(/^https:\/\/bidplus\.gem\.gov\.in\/showbidDocument\/\d+/)?.[0] ?? null;
@@ -203,10 +212,7 @@ export default function TenderDetail() {
     const next = prev === status ? 'new' : status;
     setM({ ...m, status: next });
     try {
-      await backendFetch(`/api/matches/${encodeURIComponent(m.id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: next }),
-      });
+      await updateMatchStatusOrNote(m, { status: next });
     } catch {
       setM({ ...m, status: prev });
     }
@@ -216,10 +222,7 @@ export default function TenderDetail() {
     const next = prev === f ? 0 : f;
     setM({ ...m, feedback: next });
     try {
-      await backendFetch(`/api/matches/${encodeURIComponent(m.id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ feedback: next }),
-      });
+      await updateMatchStatusOrNote(m, { feedback: next });
       if (next !== 0) Alert.alert('🙏', t('feedbackThanks'));
     } catch {
       setM({ ...m, feedback: prev });
@@ -237,10 +240,7 @@ export default function TenderDetail() {
   };
   const saveNote = async () => {
     try {
-      await backendFetch(`/api/matches/${encodeURIComponent(m.id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ note: note.trim() || null }),
-      });
+      await updateMatchStatusOrNote(m, { note: note.trim() || null });
       Alert.alert('✓', t('noteSaved'));
     } catch (e) {
       Alert.alert(t('error'), (e as Error)?.message ?? t('error'));
@@ -272,27 +272,42 @@ export default function TenderDetail() {
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           {m.score != null ? <ScoreRing score={m.score} size={64} /> : null}
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={font.tiny}>{m.score != null ? t('score') : t('whyThis')}</Text>
-            <Text style={[font.body, { fontWeight: '600' }]}>{reason}</Text>
+          <View style={{ flex: 1, gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text style={font.tiny}>{m.score != null ? t('score') : t('whyThis')}</Text>
+              {m.score != null ? (
+                <Badge
+                  label={m.score >= 80 ? 'High Match' : m.score >= 55 ? 'Good Match' : 'Low Match'}
+                  tone={m.score >= 70 ? 'green' : m.score >= 45 ? 'amber' : 'red'}
+                />
+              ) : null}
+            </View>
+            <Text style={[font.body, { fontWeight: '700', lineHeight: 21, color: colors.navy }]}>{parsedReason.headline}</Text>
+            {parsedReason.keywords.length ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                {parsedReason.keywords.map((kw) => (
+                  <View key={kw} style={{ backgroundColor: '#EEF3FA', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.navy2 }}>{kw}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
             {translating ? <Text style={font.tiny}>{t('translating')}</Text> : null}
           </View>
         </View>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, borderTopWidth: 1, borderTopColor: '#EEF1F6' }}>
           <Text style={font.small}>{t('closes')}: <Text style={{ fontWeight: '700', color: colors.text }}>{dateIN(td.end_date)}</Text></Text>
           <DaysLeft iso={td.end_date} />
         </View>
       </Card>
 
-      {summary ? (
+      {displaySummary ? (
         <Card>
-          <Text style={font.h3}>{t('summary')}</Text>
-          <Text style={font.body}>{summary}</Text>
-        </Card>
-      ) : features && !features.summary ? (
-        <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Ionicons name="lock-closed-outline" size={20} color={colors.sub} />
-          <Text style={[font.small, { flex: 1 }]}>{t('lockedSummary')}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={font.h3}>{t('summary')}</Text>
+            <Badge label={td.source === 'GEM' ? 'GeM Bid' : sourceLabel(td.source)} tone="navy" />
+          </View>
+          <SummaryContent text={displaySummary} />
         </Card>
       ) : null}
 
@@ -326,7 +341,7 @@ export default function TenderDetail() {
         <Row icon="pricetag-outline" label={t('estValue')} value={td.est_value != null ? inr(td.est_value, lang) : t('notSpecified')} />
         <Row icon="wallet-outline" label={t('emd')} value={td.emd != null ? inr(td.emd, lang) : meta.emd_required === false ? t('no') : t('notSpecified')} />
         <Row icon="trending-up-outline" label={t('turnoverReq')} value={td.turnover_req_lakh != null ? `₹${td.turnover_req_lakh} L` : t('notSpecified')} />
-        <Row icon="ribbon-outline" label={t('expReq')} value={td.experience_req_years != null ? `${td.experience_req_years}` : t('notSpecified')} />
+        <Row icon="ribbon-outline" label={t('expReq')} value={td.experience_req_years != null ? `${td.experience_req_years} ${td.experience_req_years === 1 ? 'Year' : 'Years'}` : t('notSpecified')} />
         <Row icon="shield-checkmark-outline" label={t('mseExempt')} value={yn(td.mse_exemption)} />
         <Row icon="rocket-outline" label={t('startupExempt')} value={yn(td.startup_exemption)} />
         <Row icon="star-outline" label={t('msePref')} value={yn(td.mse_preference)} />
@@ -334,7 +349,7 @@ export default function TenderDetail() {
         <Row icon="time-outline" label={t('bidValidity')} value={bidValidity != null ? `${bidValidity} Days` : t('notSpecified')} />
         {raQualRule ? <Row icon="layers-outline" label={t('raQualRule')} value={raQualRule} /> : null}
         {parentBidNo ? <Row icon="git-merge-outline" label={t('parentBidNo')} value={parentBidNo} /> : null}
-        {td.quantity ? <Row icon="cube-outline" label={t('quantity')} value={td.quantity} /> : null}
+        {td.quantity ? <Row icon="cube-outline" label={t('quantity')} value={/^\d+$/.test(String(td.quantity).trim()) ? Number(td.quantity).toLocaleString('en-IN') : String(td.quantity)} /> : null}
         <Row icon="barcode-outline" label={t('tenderId')} value={td.external_id} />
       </Card>
 
@@ -417,5 +432,131 @@ export default function TenderDetail() {
         ) : null}
       </Card>
     </Screen>
+  );
+}
+
+function cleanSummaryText(s: string) {
+  return s
+    .replace(/\*\*/g, '')
+    .replace(/^#{1,4}\s*/gm, '')
+    .replace(/\s+,/g, ',')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function SummaryContent({ text }: { text: string }) {
+  const [expandedItems, setExpandedItems] = useState(false);
+  const [expandedText, setExpandedText] = useState(false);
+
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^📋\s*(GeM bid summary|GeM बिड सारांश)$/i.test(l));
+
+  if (!lines.length) {
+    const clean = cleanSummaryText(text);
+    const isLong = clean.length > 280;
+    const shown = isLong && !expandedText ? `${clean.slice(0, 260).trim()}…` : clean;
+    return (
+      <View style={{ gap: 6 }}>
+        <Text style={[font.body, { fontSize: 13.5, lineHeight: 20, color: colors.text }]}>{shown}</Text>
+        {isLong ? (
+          <Pressable onPress={() => setExpandedText((v) => !v)} style={{ alignSelf: 'flex-start' }}>
+            <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.navy2 }}>
+              {expandedText ? 'Show less ▴' : 'Read more ▾'}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
+
+  const maxLines = 8;
+  const hasManyLines = lines.length > maxLines;
+  const visibleLines = hasManyLines && !expandedText ? lines.slice(0, maxLines) : lines;
+
+  return (
+    <View style={{ gap: 8, marginTop: 4 }}>
+      {visibleLines.map((rawLine, idx) => {
+        const line = cleanSummaryText(rawLine.replace(/^[•\-–*]\s*/, ''));
+        const colonIdx = line.indexOf(':');
+        const hasKeyVal = colonIdx > 0 && colonIdx < 28 && !/^https?$/i.test(line.slice(0, colonIdx).trim());
+
+        if (hasKeyVal) {
+          const label = line.slice(0, colonIdx).trim();
+          const val = line.slice(colonIdx + 1).trim();
+          const isItemRow = /^(item|items|सामान\/सेवा|सामान)$/i.test(label);
+          const itemParts = isItemRow ? val.split(/,\s+/).map((p) => p.trim()).filter(Boolean) : [];
+
+          if (isItemRow && itemParts.length > 1) {
+            const limit = 5;
+            const hasMoreItems = itemParts.length > limit;
+            const visibleParts = hasMoreItems && !expandedItems ? itemParts.slice(0, limit) : itemParts;
+            return (
+              <View key={idx} style={{ backgroundColor: '#F6F8FC', borderRadius: radius.md, padding: 11, gap: 6, borderWidth: 1, borderColor: colors.border }}>
+                <Text style={[font.tiny, { textTransform: 'uppercase', letterSpacing: 0.4, color: colors.navy }]}>
+                  {label} ({itemParts.length})
+                </Text>
+                <View style={{ gap: 4 }}>
+                  {visibleParts.map((part, pIdx) => (
+                    <View key={pIdx} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 7 }}>
+                      <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: colors.saffron, marginTop: 6.5 }} />
+                      <Text style={[font.body, { flex: 1, fontSize: 13, lineHeight: 19, color: colors.text }]}>{part}</Text>
+                    </View>
+                  ))}
+                </View>
+                {hasMoreItems ? (
+                  <Pressable onPress={() => setExpandedItems((v) => !v)} style={{ alignSelf: 'flex-start', paddingTop: 2 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: colors.navy2 }}>
+                      {expandedItems ? 'Show fewer items ▴' : `+ ${itemParts.length - limit} more items ▾`}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          }
+
+          if (val.length > 30) {
+            return (
+              <View key={idx} style={{ gap: 3, paddingVertical: 6, borderBottomWidth: idx < visibleLines.length - 1 ? 1 : 0, borderBottomColor: '#EEF1F6' }}>
+                <Text style={[font.small, { fontSize: 12.5, color: colors.sub }]}>{label}</Text>
+                <Text style={[font.body, { fontSize: 13.5, lineHeight: 19, fontWeight: '600', color: colors.navy }]}>{val}</Text>
+              </View>
+            );
+          }
+
+          return (
+            <View key={idx} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, paddingVertical: 6, borderBottomWidth: idx < visibleLines.length - 1 ? 1 : 0, borderBottomColor: '#EEF1F6' }}>
+              <Text style={[font.small, { fontSize: 13, color: colors.sub, minWidth: 90 }]}>{label}</Text>
+              <Text style={[font.body, { flex: 1, fontSize: 13.5, lineHeight: 19, fontWeight: '600', textAlign: 'right', color: colors.navy }]}>{val}</Text>
+            </View>
+          );
+        }
+
+        const emdMatch = line.match(/^(EMD)\s+(.+)$/i);
+        if (emdMatch) {
+          return (
+            <View key={idx} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingVertical: 6, borderBottomWidth: idx < visibleLines.length - 1 ? 1 : 0, borderBottomColor: '#EEF1F6' }}>
+              <Text style={[font.small, { fontSize: 13, color: colors.sub }]}>EMD</Text>
+              <Text style={[font.body, { fontSize: 13.5, fontWeight: '700', color: colors.navy }]}>{emdMatch[2]}</Text>
+            </View>
+          );
+        }
+
+        return (
+          <View key={idx} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+            <Ionicons name="checkmark-circle-outline" size={15} color={colors.navy2} style={{ marginTop: 3 }} />
+            <Text style={[font.body, { flex: 1, fontSize: 13.5, lineHeight: 20, color: colors.text }]}>{line}</Text>
+          </View>
+        );
+      })}
+      {hasManyLines ? (
+        <Pressable onPress={() => setExpandedText((v) => !v)} style={{ alignSelf: 'flex-start', paddingTop: 2 }}>
+          <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.navy2 }}>
+            {expandedText ? 'Show less ▴' : `Show all (${lines.length}) ▾`}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }

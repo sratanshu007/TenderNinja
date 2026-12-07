@@ -424,14 +424,19 @@ export function buildFactSummary(title: string, r: BidReaderResult): { en: strin
   const en: string[] = [];
   const hi: string[] = [];
   const yn = (v: boolean | null | undefined, y: string, n: string) => (v == null ? null : v ? y : n);
-  if (r.item_category || title) { en.push(`• Item: ${r.item_category || title}`); hi.push(`• सामान/सेवा: ${r.item_category || title}`); }
-  if (r.total_quantity != null) { en.push(`• Quantity: ${r.total_quantity}`); hi.push(`• मात्रा: ${r.total_quantity}`); }
+  const cleanItem = (r.item_category || title || '').replace(/\s+,/g, ',').replace(/\s{2,}/g, ' ').trim();
+  if (cleanItem) { en.push(`• Item: ${cleanItem}`); hi.push(`• सामान/सेवा: ${cleanItem}`); }
+  if (r.total_quantity != null) {
+    const qty = Number(r.total_quantity).toLocaleString('en-IN');
+    en.push(`• Quantity: ${qty}`);
+    hi.push(`• मात्रा: ${qty}`);
+  }
   if (r.department) { en.push(`• Buyer: ${r.department}`); hi.push(`• खरीदार: ${r.department}`); }
-  if (r.estimated_value != null) { en.push(`• Estimated value: ${fmtRs(r.estimated_value)}`); hi.push(`• अनुमानित मूल्य: ${fmtRs(r.estimated_value)}`); }
-  const emdEn = r.emd_amount ? `EMD ${fmtRs(r.emd_amount)}` : yn(r.emd_required, 'EMD required', 'No EMD');
-  const emdHi = r.emd_amount ? `EMD ${fmtRs(r.emd_amount)}` : yn(r.emd_required, 'EMD आवश्यक', 'EMD नहीं');
+  if (r.estimated_value != null) { en.push(`• Estimated Value: ${fmtRs(r.estimated_value)}`); hi.push(`• अनुमानित मूल्य: ${fmtRs(r.estimated_value)}`); }
+  const emdEn = r.emd_amount ? `EMD: ${fmtRs(r.emd_amount)}` : yn(r.emd_required, 'EMD: Required', 'EMD: Not required');
+  const emdHi = r.emd_amount ? `EMD: ${fmtRs(r.emd_amount)}` : yn(r.emd_required, 'EMD: आवश्यक', 'EMD: आवश्यक नहीं');
   if (emdEn && emdHi) { en.push(`• ${emdEn}`); hi.push(`• ${emdHi}`); }
-  if (r.turnover_required != null) { en.push(`• Min. turnover: ${fmtRs(r.turnover_required)}`); hi.push(`• न्यूनतम टर्नओवर: ${fmtRs(r.turnover_required)}`); }
+  if (r.turnover_required != null) { en.push(`• Min. Turnover: ${fmtRs(r.turnover_required)}`); hi.push(`• न्यूनतम टर्नओवर: ${fmtRs(r.turnover_required)}`); }
   if (r.experience_years != null) { en.push(`• Experience: ${r.experience_years} year(s)`); hi.push(`• अनुभव: ${r.experience_years} वर्ष`); }
   const mse = yn(r.mse_exemption, 'MSE exempted from experience/turnover', 'No MSE exemption');
   const mseHi = yn(r.mse_exemption, 'MSE को अनुभव/टर्नओवर में छूट', 'MSE छूट नहीं');
@@ -439,7 +444,7 @@ export function buildFactSummary(title: string, r: BidReaderResult): { en: strin
   const st = yn(r.startup_exemption, 'Startups exempted', 'No startup exemption');
   const stHi = yn(r.startup_exemption, 'स्टार्टअप को छूट', 'स्टार्टअप छूट नहीं');
   if (st && stHi) { en.push(`• ${st}`); hi.push(`• ${stHi}`); }
-  if (r.bid_end) { en.push(`• Bid closes: ${r.bid_end}`); hi.push(`• बिड बंद: ${r.bid_end}`); }
+  if (r.bid_end) { en.push(`• Bid Closes: ${r.bid_end}`); hi.push(`• बिड बंद: ${r.bid_end}`); }
   if (en.length <= 1) return { en: null, hi: null };
   return { en: ['📋 GeM bid summary', ...en].join('\n'), hi: ['📋 GeM बिड सारांश', ...hi].join('\n') };
 }

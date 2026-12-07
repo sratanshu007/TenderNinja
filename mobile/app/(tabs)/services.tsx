@@ -58,7 +58,11 @@ export default function Services() {
           <Card key={s.code} onPress={() => open(s)}>
             <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
               <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: s.code === 'bid_filing' ? colors.saffron : colors.saffronSoft, alignItems: 'center', justifyContent: 'center' }}>
-                <Ionicons name={s.icon as IconName} size={22} color={colors.navy} />
+                {/^[a-z0-9-]+$/.test(s.icon) ? (
+                  <Ionicons name={s.icon as IconName} size={22} color={colors.navy} />
+                ) : (
+                  <Text style={{ fontSize: 20 }}>{s.icon}</Text>
+                )}
               </View>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={font.h3}>{svcName(s, lang)}</Text>
@@ -95,6 +99,8 @@ export default function Services() {
                 <Text style={{ fontSize: 18, fontWeight: '800', color: colors.navy }}>{svcPrice(pick)} <Text style={font.small}>{svcUnit(pick, lang)}</Text></Text>
                 {businesses.length > 1 ? (
                   <Select label={t('forBusiness')} value={bizId} onChange={setBizId} options={businesses.map((b) => ({ value: b.id, label: b.name }))} />
+                ) : bizId ? (
+                  <Text style={[font.small, { fontWeight: '600', color: colors.navy }]}>{t('forBusiness')}: {bizName(bizId)}</Text>
                 ) : null}
                 <Field label={t('serviceNote')} value={note} onChangeText={setNote} multiline />
                 <Text style={font.tiny}>{t('servicesSub')}</Text>

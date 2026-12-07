@@ -35,9 +35,15 @@ function fakeGem() {
       return new Response('<input name="csrf_bd_gem_nk" value="tok">', { headers: { 'set-cookie': 'ci=1' } });
     }
     if (url.includes('/all-bids-data')) {
-      return Response.json({ response: { response: { docs: [
-        { b_id: [5001], b_bid_number: ['GEM/2026/B/5001'], b_category_name: ['Laptop'], final_end_date_sort: ['2030-12-04T11:00:00Z'] },
-      ] } } });
+      return Response.json({
+        response: {
+          response: {
+            docs: [
+              { b_id: [5001], b_bid_number: ['GEM/2026/B/5001'], b_category_name: ['Laptop'], final_end_date_sort: ['2030-12-04T11:00:00Z'] },
+            ]
+          }
+        }
+      });
     }
     throw new TypeError('fetch failed'); // scraper service not running
   });

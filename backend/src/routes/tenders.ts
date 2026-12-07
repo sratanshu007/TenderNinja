@@ -46,7 +46,7 @@ const detailsQuerySchema = z.object({
 
 export function registerTenderRoutes(app: FastifyInstance, db: DbClient, pdfDeps: PdfServiceDeps = {}) {
   app.get('/api/tenders/feed', { preHandler: requireAuth }, async (req, reply) => {
-    const businessId = (req.query as { business_id?: string }).business_id;
+    const { business_id: businessId, statuses: rawStatuses } = req.query as { business_id?: string; statuses?: string };
     if (!businessId) return reply.code(400).send({ error: 'business_id is required' });
 
     const biz = await db.query<{ id: string }>(
@@ -57,16 +57,30 @@ export function registerTenderRoutes(app: FastifyInstance, db: DbClient, pdfDeps
       return reply.code(403).send({ error: 'Forbidden' });
     }
 
+    const allowedStatuses = new Set(['new', 'interested', 'applied', 'skipped', 'won', 'lost']);
+    const statusList = rawStatuses
+      ? rawStatuses.split(',').map((s) => s.trim()).filter((s) => allowedStatuses.has(s))
+      : [];
+
     const matches = await db.query(
-      `select m.id, m.business_id, m.verdict, m.score, m.reason_hi, m.reason_en,
-              m.status, m.feedback, m.note, m.created_at,
-              row_to_json(t.*) as tenders
-       from public.matches m
-       join public.tenders t on t.id = m.tender_id
-       where m.business_id = $1 and m.status <> 'skipped'
-       order by m.score desc nulls last, m.created_at desc
-       limit 150`,
-      [businessId],
+      statusList.length
+        ? `select m.id, m.business_id, m.verdict, m.score, m.reason_hi, m.reason_en,
+                  m.status, m.feedback, m.note, m.created_at,
+                  row_to_json(t.*) as tenders
+           from public.matches m
+           join public.tenders t on t.id = m.tender_id
+           where m.business_id = $1 and m.status = any($2::text[])
+           order by m.updated_at desc nulls last, m.created_at desc
+           limit 150`
+        : `select m.id, m.business_id, m.verdict, m.score, m.reason_hi, m.reason_en,
+                  m.status, m.feedback, m.note, m.created_at,
+                  row_to_json(t.*) as tenders
+           from public.matches m
+           join public.tenders t on t.id = m.tender_id
+           where m.business_id = $1 and m.status <> 'skipped'
+           order by m.score desc nulls last, m.created_at desc
+           limit 150`,
+      statusList.length ? [businessId, statusList] : [businessId],
     );
 
     return reply.send({ items: matches.rows });
@@ -95,7 +109,7 @@ export function registerTenderRoutes(app: FastifyInstance, db: DbClient, pdfDeps
     const active = Boolean(sub && ['active', 'trialing'].includes(sub.status) && new Date(sub.current_period_end).getTime() > Date.now());
     return reply.send({
       item: row,
-      features: { active, tier: sub?.tier || 'trial', summary: active, score: active, corrigendum: active },
+      features: { active, tier: sub?.tier || 'trial', summary: true, score: active, corrigendum: active },
     });
   });
 

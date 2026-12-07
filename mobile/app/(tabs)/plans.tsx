@@ -50,7 +50,7 @@ export default function MyPlan() {
   );
 
   return (
-    <Screen>
+    <Screen topSafe>
       <Header title={t('tabPlan')} />
       <Card style={{ backgroundColor: colors.navy }}>
         <Text style={{ color: '#C9D6EA', fontSize: 13 }}>{t('planStatus')}</Text>

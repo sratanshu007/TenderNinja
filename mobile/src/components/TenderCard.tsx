@@ -31,11 +31,51 @@ export function DaysLeft({ iso }: { iso: string | null }) {
   );
 }
 
+export function parseMatchReason(raw: string | null | undefined, verdict: Match['verdict'], isHi = false): {
+  headline: string;
+  keywords: string[];
+} {
+  const text = (raw ?? '').trim();
+  if (!text) return { headline: '', keywords: [] };
+
+  const quoted = text.match(/"([^"]+)"/);
+  const keywords = quoted
+    ? quoted[1].split(',').map((k) => k.trim()).filter(Boolean)
+    : [];
+
+  if (/failed mandatory|अनिवार्य शर्त/i.test(text)) {
+    const cleaned = text.replace(/\(\d+\/100\)/g, '').replace(/\s{2,}/g, ' ').trim();
+    return { headline: cleaned, keywords };
+  }
+
+  if (verdict === 'eligible') {
+    return {
+      headline: isHi ? 'आपके प्रोफ़ाइल के लिए मजबूत मैच' : 'Strong fit for your business profile',
+      keywords,
+    };
+  }
+
+  if (verdict === 'maybe') {
+    return {
+      headline: isHi ? 'अच्छा मैच — नीचे पात्रता शर्तें जांचें' : 'Good match — verify a few eligibility details',
+      keywords,
+    };
+  }
+
+  const cleaned = text.replace(/"([^"]+)"/g, '$1').replace(/\(\d+\/100\)/g, '').replace(/\s{2,}/g, ' ').trim();
+  return { headline: cleaned, keywords };
+}
+
 export function TenderCard({ m, onPress }: { m: Match; onPress: () => void }) {
   const { t, lang } = useSession();
   const td = m.tenders;
   const buyer = [td.department, td.organisation, td.ministry].filter(Boolean)[0] ?? '';
-  const reason = (baseLang(lang) === 'hi' ? m.reason_hi : m.reason_en) ?? m.reason_hi ?? '';
+  const isHi = baseLang(lang) === 'hi';
+  const rawReason = (isHi ? m.reason_hi : m.reason_en) ?? m.reason_hi ?? '';
+  const parsed = parseMatchReason(rawReason, m.verdict, isHi);
+  const cardReason = parsed.keywords.length
+    ? `${parsed.headline} · ${parsed.keywords.slice(0, 2).join(', ')}`
+    : parsed.headline;
   return (
     <Card onPress={onPress}>
       <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -50,7 +90,7 @@ export function TenderCard({ m, onPress }: { m: Match; onPress: () => void }) {
         </View>
         {m.score != null ? <ScoreRing score={m.score} /> : null}
       </View>
-      {reason ? <Text style={[font.small, { color: colors.text }]} numberOfLines={2}>💡 {reason}</Text> : null}
+      {cardReason ? <Text style={[font.small, { color: colors.text }]} numberOfLines={2}>💡 {cardReason}</Text> : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
         <DaysLeft iso={td.end_date} />
         <Text style={font.tiny}>{t('closes')}: {dateIN(td.end_date)}</Text>

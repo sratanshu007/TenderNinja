@@ -273,14 +273,14 @@ export function evaluateTenderEligibility(
   const reasonEn = mandatoryFail
     ? `Failed mandatory check (${checks.find((c) => c.mandatory && c.status === 'FAIL')?.reason}).`
     : verdict === 'eligible'
-      ? `Strong match (${score}/100) for "${kwText}".`
-      : `Matches "${kwText}" (${score}/100) — some eligibility conditions need verification.`;
+      ? `Strong match (${score}/100) for ${kwText}.`
+      : `Good match (${score}/100) for ${kwText} — verify a few eligibility criteria below.`;
 
   const reasonHi = mandatoryFail
     ? `अनिवार्य शर्त पूरी नहीं हुई (${checks.find((c) => c.mandatory && c.status === 'FAIL')?.reason})।`
     : verdict === 'eligible'
-      ? `"${kwText}" के लिए मजबूत मैच (${score}/100)।`
-      : `"${kwText}" से मेल खाता है (${score}/100) — कुछ पात्रता शर्तें जांचनी होंगी।`;
+      ? `${kwText} के लिए मजबूत मैच (${score}/100)।`
+      : `${kwText} से अच्छा मेल (${score}/100) — नीचे कुछ पात्रता शर्तें जांचें।`;
 
   return {
     verdict,

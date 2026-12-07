@@ -9,13 +9,25 @@ import { colors, font, radius, shadow } from '@/lib/theme';
 
 export type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
-export function Screen({ children, scroll = true, padded = true, style }: {
-  children: React.ReactNode; scroll?: boolean; padded?: boolean; style?: ViewStyle;
+export function Screen({ children, scroll = true, padded = true, topSafe = false, style }: {
+  children: React.ReactNode; scroll?: boolean; padded?: boolean; topSafe?: boolean; style?: ViewStyle;
 }) {
-  const inner = <View style={[padded && { padding: 20 }, { gap: 16 }, style]}>{children}</View>;
+  const inner = (
+    <View style={[padded && { paddingHorizontal: 18, paddingTop: topSafe ? 12 : 8, paddingBottom: 20 }, { gap: 14 }, style]}>
+      {children}
+    </View>
+  );
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'left', 'right']}>
-      {scroll ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 120 }}>{inner}</ScrollView> : inner}
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={topSafe ? ['top', 'left', 'right'] : ['left', 'right']}>
+      {scroll ? (
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 100 }}
+        >
+          {inner}
+        </ScrollView>
+      ) : inner}
     </SafeAreaView>
   );
 }
@@ -118,11 +130,27 @@ export function Empty({ icon, title, sub, children }: { icon: IconName; title: s
 }
 
 export function Row({ label, value, icon }: { label: string; value: string; icon?: IconName }) {
+  const isMuted = /^(not specified|not known|unknown|—|-|नहीं बताया|अज्ञात)$/i.test(value.trim());
+  const isLong = value.length > 24 || label.length + value.length > 38;
+  const valColor = isMuted ? colors.sub : colors.navy;
+  const valWeight = isMuted ? '500' : '700';
+
+  if (isLong) {
+    return (
+      <View style={[s.row, { flexDirection: 'column', alignItems: 'stretch', gap: 4 }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {icon ? <Ionicons name={icon} size={15} color={colors.sub} /> : null}
+          <Text style={[font.small, { fontSize: 12.5, lineHeight: 17, color: colors.sub }]}>{label}</Text>
+        </View>
+        <Text style={[font.body, { fontSize: 13.5, lineHeight: 19, fontWeight: valWeight, color: valColor, paddingLeft: icon ? 23 : 0 }]}>{value}</Text>
+      </View>
+    );
+  }
   return (
     <View style={s.row}>
-      {icon ? <Ionicons name={icon} size={16} color={colors.sub} /> : null}
-      <Text style={[font.small, { flex: 1 }]}>{label}</Text>
-      <Text style={[font.body, { fontWeight: '600', maxWidth: '58%', textAlign: 'right' }]}>{value}</Text>
+      {icon ? <Ionicons name={icon} size={15} color={colors.sub} /> : null}
+      <Text style={[font.small, { flex: 1, fontSize: 13, lineHeight: 18 }]}>{label}</Text>
+      <Text style={[font.body, { fontSize: 13.5, lineHeight: 18, fontWeight: valWeight, maxWidth: '55%', textAlign: 'right', color: valColor }]}>{value}</Text>
     </View>
   );
 }
@@ -171,8 +199,8 @@ export function Loading() {
 }
 
 /** Dropdown: dabane par neeche se list khulti hai (search ke saath agar lambi list ho) */
-export function Select<T extends string>({ label, value, options, onChange, placeholder, dark, searchPlaceholder }: {
-  label?: string; value: T | null | undefined; options: { value: T; label: string; sub?: string }[];
+export function Select<T extends string>({ label, value, selectedValues, options, onChange, placeholder, dark, searchPlaceholder }: {
+  label?: string; value: T | null | undefined; selectedValues?: T[]; options: { value: T; label: string; sub?: string }[];
   onChange: (v: T) => void; placeholder?: string; dark?: boolean; searchPlaceholder?: string;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -197,7 +225,7 @@ export function Select<T extends string>({ label, value, options, onChange, plac
             ) : null}
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6 }}>
               {list.map((o) => {
-                const on = o.value === value;
+                const on = selectedValues ? selectedValues.includes(o.value) : o.value === value;
                 return (
                   <Pressable key={o.value} onPress={() => { onChange(o.value); setOpen(false); setQ(''); }}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }}>
@@ -253,5 +281,5 @@ const s = StyleSheet.create({
   input: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, color: colors.text },
   toggle: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.white, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 14, paddingVertical: 8 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
 });

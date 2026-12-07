@@ -170,12 +170,6 @@ export default function Feed() {
             </View>
 
             <View style={{ paddingHorizontal: 20, gap: 12 }}>
-              {!hasAccess ? (
-                <Card style={{ backgroundColor: colors.redSoft }}>
-                  <Text style={[font.body, { color: colors.red, fontWeight: '700' }]}>{t('planExpired')}</Text>
-                  <Button title={t('tabPlan')} variant="danger" onPress={() => router.push('/(tabs)/plans')} />
-                </Card>
-              ) : null}
               {failed ? (
                 <Card style={{ backgroundColor: colors.amberSoft }}>
                   <Text style={font.body}>{t('error')}</Text>

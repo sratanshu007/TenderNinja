@@ -55,7 +55,7 @@ export default function Profile() {
   };
 
   return (
-    <Screen>
+    <Screen topSafe>
       <Header title={t('profile')} />
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
