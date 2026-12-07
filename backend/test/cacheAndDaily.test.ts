@@ -5,8 +5,9 @@ import path from 'node:path';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../src/config/env.js';
-env.DISABLE_REMOTE_GEM_FETCH = 'false';
 import { canFetchNow, gemFetchStatusToday, isPastDailyTime, runDailyGemFetch } from '../src/services/tenders/dailyFetch.js';
+
+env.DISABLE_REMOTE_GEM_FETCH = 'false';
 import { MemoryPdfStore, emptyKey, pdfKey, setPdfStoreForTest } from '../src/services/tenders/pdfCache.js';
 import { defaultFetchPdfWithFallback, getOrParseTenderDetails } from '../src/services/tenders/pdfService.js';
 

@@ -19,6 +19,7 @@ const hasFlag = (name: string) => process.argv.includes(`--${name}`);
 async function main() {
   // Single-session Python downloader on Indian IP (avoids redundant un-cookied Node fetch hit per PDF)
   process.env.PREFER_BID_READER_DOWNLOAD = '1';
+  // Always allow local Indian-IP GeM fetches even if DISABLE_REMOTE_GEM_FETCH=true is set in .env
   env.DISABLE_REMOTE_GEM_FETCH = 'false';
 
   const enrichOnly = hasFlag('enrich-only');

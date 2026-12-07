@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../src/config/env.js';
 import type { DbClient } from '../src/db/pool.js';
+
 env.DISABLE_REMOTE_GEM_FETCH = 'false';
 import { enrichPendingTenders } from '../src/services/tenders/enrichment.js';
 import { gemDateToIso } from '../src/services/tenders/gem.js';
@@ -303,5 +304,36 @@ describe('GET /api/tenders/:id/details over HTTP', () => {
       env.DISABLE_REMOTE_GEM_FETCH = prevFlag;
       env.SUPABASE_URL = prevSupa;
     }
+  });
+
+  it('PATCH /api/businesses/:id accepts string numbers from Postgres numeric columns', async () => {
+    const { buildApp } = await import('../src/index.js');
+    const { signAccessToken } = await import('../src/middleware/auth.js');
+    const bizId = '53b5097e-42dc-4405-9a35-d9f0159d340a';
+    const { db } = fakeDb([
+      {
+        match: /update public\.businesses/i,
+        rows: [{ id: bizId, name: 'Test Firm', turnover_lakh: 300, experience_years: 2, max_value_lakh: 50 }],
+      },
+    ]);
+    const app = await buildApp(db);
+    const token = await signAccessToken({ id: 'u1', role: 'msme', sessionId: 's1' });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/businesses/${bizId}`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        name: 'Test Firm',
+        turnover_lakh: '300',
+        experience_years: '2',
+        max_value_lakh: '50',
+        keywords: ['Security Manpower Service (Version 2.0)'],
+        certifications: ['ISO 9001:2015'],
+        past_orders: [{ buyer: 'State Govt.', item: '1 - 5 Orders', year: 2026, value_lakh: 0 }],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.id).toBe(bizId);
+    await app.close();
   });
 });

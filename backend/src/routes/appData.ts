@@ -8,20 +8,18 @@ const businessInputSchema = z.object({
   keywords: z.array(z.string()).default([]),
   exclude_words: z.array(z.string()).default([]),
   sources: z.array(z.string()).default(['GEM']),
+  business_types: z.array(z.string()).optional(),
   max_value_lakh: z.coerce.number().nullable().optional(),
   turnover_lakh: z.coerce.number().nullable().optional(),
-  experience_years: z.coerce.number().nullable().optional(),
   turnover_y1: z.coerce.number().nullable().optional(),
+  experience_years: z.coerce.number().nullable().optional(),
   is_mse: z.boolean().optional(),
+  msme_category: z.string().max(40).nullable().optional(),
   is_startup: z.boolean().optional(),
-  msme_category: z.string().max(30).nullable().optional(),
   dpiit_number: z.string().max(60).nullable().optional(),
-  contact_person: z.string().max(160).nullable().optional(),
-  business_types: z.array(z.string()).optional(),
-  certifications: z.array(z.string()).optional(),
-  past_orders: z.array(z.record(z.unknown())).optional(),
   notes: z.string().max(1000).nullable().optional(),
   legal_name: z.string().max(200).nullable().optional(),
+  contact_person: z.string().max(160).nullable().optional(),
   firm_type: z.string().max(60).nullable().optional(),
   gstin: z.string().max(30).nullable().optional(),
   pan: z.string().max(20).nullable().optional(),
@@ -30,7 +28,9 @@ const businessInputSchema = z.object({
   state: z.string().max(80).nullable().optional(),
   pincode: z.string().max(12).nullable().optional(),
   whatsapp: z.string().max(20).nullable().optional(),
-  products: z.string().max(1000).nullable().optional(),
+  products: z.string().max(2000).nullable().optional(),
+  certifications: z.array(z.string()).optional(),
+  past_orders: z.array(z.record(z.unknown())).optional(),
 });
 
 const serviceRequestSchema = z.object({
@@ -109,7 +109,7 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
     const id = (req.params as { id: string }).id;
     const parsed = businessInputSchema.partial().safeParse(req.body);
     if (!parsed.success) {
-      return reply.code(400).send({ error: 'Invalid business update' });
+      return reply.code(400).send({ error: 'Invalid business update', details: parsed.error.flatten().fieldErrors });
     }
     const d = parsed.data;
     const res = await db.query(
@@ -134,11 +134,11 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
            pincode = coalesce($20, pincode),
            whatsapp = coalesce($21, whatsapp),
            products = coalesce($22, products),
-           turnover_y1 = coalesce($23, turnover_y1),
-           msme_category = coalesce($24, msme_category),
-           dpiit_number = coalesce($25, dpiit_number),
-           contact_person = coalesce($26, contact_person),
-           business_types = coalesce($27, business_types),
+           contact_person = coalesce($23, contact_person),
+           business_types = coalesce($24, business_types),
+           turnover_y1 = coalesce($25, turnover_y1),
+           msme_category = coalesce($26, msme_category),
+           dpiit_number = coalesce($27, dpiit_number),
            certifications = coalesce($28, certifications),
            past_orders = coalesce($29::jsonb, past_orders)
        where id = $1 and (owner_id = $2 or user_id = $2)
@@ -166,11 +166,11 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
         d.pincode ?? null,
         d.whatsapp ?? null,
         d.products ?? null,
+        d.contact_person ?? null,
+        d.business_types ?? null,
         d.turnover_y1 ?? null,
         d.msme_category ?? null,
         d.dpiit_number ?? null,
-        d.contact_person ?? null,
-        d.business_types ?? null,
         d.certifications ?? null,
         d.past_orders !== undefined ? JSON.stringify(d.past_orders) : null,
       ],
