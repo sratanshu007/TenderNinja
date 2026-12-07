@@ -14,9 +14,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Button, Logo, Progress, Toggle } from '@/components/ui';
+import { Button, Logo, Progress, Select, Toggle } from '@/components/ui';
 import { backendFetch } from '@/lib/backendApi';
 import { RX, upper } from '@/lib/format';
+import { GEM_SERVICE_GROUPS } from '@/lib/gemServices';
 import { useSession } from '@/lib/session';
 import type { Business, PastOrder } from '@/lib/supabase';
 import { colors, font, radius, shadow, space } from '@/lib/theme';
@@ -45,15 +46,8 @@ const GEM_CATEGORIES: { name: string; icon: string; type: 'Products' | 'Services
   { name: 'Vehicles & EVs', icon: '🚚', type: 'Products' },
   { name: 'Safety & PPE Gear', icon: '🦺', type: 'Products' },
   { name: 'Construction Materials', icon: '🧱', type: 'Products' },
-  // Services
-  { name: 'Manpower & Security', icon: '🛡️', type: 'Services' },
-  { name: 'Housekeeping & Facility', icon: '🧹', type: 'Services' },
-  { name: 'Civil & Renovation Works', icon: '🏗️', type: 'Services' },
-  { name: 'IT AMC & Software Dev', icon: '📊', type: 'Services' },
-  { name: 'Cab & Logistics Hiring', icon: '🚕', type: 'Services' },
-  { name: 'Catering & Events', icon: '🍽️', type: 'Services' },
-  { name: 'Consulting & Audit', icon: '📋', type: 'Services' },
-  { name: 'Electrical & Solar AMC', icon: '🔧', type: 'Services' },
+  // Services (from GeM Service Categories)
+  ...GEM_SERVICE_GROUPS.map((g) => ({ name: g.name, icon: g.icon, type: 'Services' as const })),
 ];
 
 const CATEGORY_KEYWORDS: Record<string, string[]> = {
@@ -65,14 +59,7 @@ const CATEGORY_KEYWORDS: Record<string, string[]> = {
   'Vehicles & EVs': ['E-Rickshaws & EVs', 'Ambulances & Utility Vans', 'Forklifts & Material Handling', 'Tyres & Auto Spare Parts', 'GPS Tracking Devices', 'Electric Scooters & Carts', 'Tractor & Agri Vehicles', 'Fire Tender Vehicles'],
   'Safety & PPE Gear': ['Fire Extinguishers', 'PPE Kits & Sanitizers', 'Safety Helmets & Shoes', 'Reflective Jackets', 'Uniforms & Raincoats', 'Traffic Cones & Barricades', 'First Aid Kits', 'Gas Detectors & Alarms'],
   'Construction Materials': ['Interlocking Paver Blocks', 'Cement & TMT Steel Bars', 'Waterproofing Chemicals', 'HDPE & PVC Pipes', 'Sanitary & Plumbing Fittings', 'Paints & Primers', 'Prefab Portacabins', 'Bitumen & Aggregates'],
-  'Manpower & Security': ['Security Guards (Armed/Unarmed)', 'Data Entry Operators', 'Technical Support Staff', 'Drivers & Peons', 'Skilled & Unskilled Labour', 'Paramedical & Nursing Staff', 'Reception & Helpdesk Staff', 'Toll & Parking Manpower'],
-  'Housekeeping & Facility': ['Housekeeping & Cleaning', 'Integrated Facility Mgmt', 'Gardening & Horticulture', 'Pest Control Services', 'Solid & Biomedical Waste Mgmt', 'Mechanized Road Sweeping', 'Water Tank Cleaning', 'Laundry & Linen Services'],
-  'Civil & Renovation Works': ['Road Construction & Repair', 'Building Renovation Works', 'Boundary Wall Construction', 'Painting & Whitewash Works', 'Drainage & Culvert Works', 'Borewell & Water Supply', 'Interior Fit-Out Works', 'Roof Waterproofing Works'],
-  'IT AMC & Software Dev': ['IT Hardware & Network AMC', 'Custom Web & App Dev', 'ERP & CRM Implementation', 'Cloud Hosting & DevOps', 'Cybersecurity & VAPT Audit', 'CCTV & Biometric AMC', 'Digitization & Scanning', 'GIS & Drone Survey'],
-  'Cab & Logistics Hiring': ['Monthly Taxi & Cab Hiring', 'Bus & Staff Transport Hiring', 'Goods Transport & Freight', 'Ambulance Operations', 'Cold Chain Logistics', 'Courier & Parcel Services', 'Crane & JCB Hiring', 'Packers & Movers'],
-  'Catering & Events': ['Canteen & Mess Operations', 'Office Pantry & Tea Services', 'Event & Conference Mgmt', 'Tent, Pandal & Sound Setup', 'Printing & Binding Services', 'Photography & Videography', 'Hospital Patient Diet', 'Exhibition Stall Setup'],
-  'Consulting & Audit': ['DPR & Project Consultancy', 'CA & Financial Audit', 'HR & Recruitment Consulting', 'Skill Training & Workshops', 'Digital Marketing & PR', 'Legal & Compliance Advisory', 'Third-Party Quality Inspection', 'Environmental Impact Study'],
-  'Electrical & Solar AMC': ['Sub-Station & Transformer AMC', 'DG Set Maintenance & AMC', 'AC & HVAC Comprehensive AMC', 'Solar Plant O&M Services', 'Lift & Elevator AMC', 'Street Light Maintenance', 'Fire Fighting System AMC', 'Earthing & Energy Audit'],
+  ...Object.fromEntries(GEM_SERVICE_GROUPS.map((g) => [g.name, g.services])),
 };
 
 const TURNOVER_SLABS = [
@@ -133,6 +120,7 @@ export default function BusinessForm() {
   const [selectedKeywords, setSelectedKeywords] = useState<string[]>([]);
   const [kwSearch, setKwSearch] = useState('');
   const [kwTab, setKwTab] = useState('All');
+  const [dropdownGroup, setDropdownGroup] = useState<string>(GEM_SERVICE_GROUPS[0].name);
   // Screen 6
   const [turnoverLakh, setTurnoverLakh] = useState<number>(300);
   const [expYears, setExpYears] = useState<number>(2);
@@ -212,6 +200,40 @@ export default function BusinessForm() {
       return tabOk && qOk;
     });
   }, [keywordPool, kwTab, kwSearch]);
+
+  const dropdownGroupOptions = useMemo(() => {
+    const allowedCats = GEM_CATEGORIES.filter((c) => offeringType === 'Both' || c.type === offeringType);
+    const prioritized = [
+      ...allowedCats.filter((c) => selectedCategories.includes(c.name)),
+      ...allowedCats.filter((c) => !selectedCategories.includes(c.name)),
+    ];
+    return prioritized.map((c) => ({
+      value: c.name,
+      label: `${c.icon} ${c.name}`,
+      sub: `${(CATEGORY_KEYWORDS[c.name] ?? []).length} ${c.type === 'Services' ? 'services' : 'items'}`,
+    }));
+  }, [offeringType, selectedCategories]);
+
+  const activeDropdownGroup = useMemo(() => {
+    if (dropdownGroupOptions.some((o) => o.value === dropdownGroup)) return dropdownGroup;
+    return dropdownGroupOptions[0]?.value ?? '';
+  }, [dropdownGroupOptions, dropdownGroup]);
+
+  const dropdownServiceOptions = useMemo(
+    () =>
+      (CATEGORY_KEYWORDS[activeDropdownGroup] ?? []).map((kw) => ({
+        value: kw,
+        label: kw,
+        sub: selectedKeywords.includes(kw) ? 'Selected ✓ (tap to remove)' : activeDropdownGroup,
+      })),
+    [activeDropdownGroup, selectedKeywords],
+  );
+
+  const selectGroupFromDropdown = (groupName: string) => {
+    setDropdownGroup(groupName);
+    setKwTab(groupName);
+    setSelectedCategories((cur) => (cur.includes(groupName) ? cur : [...cur, groupName]));
+  };
 
   const changeOfferingType = (role: OfferingType) => {
     setOfferingType(role);
@@ -576,6 +598,21 @@ export default function BusinessForm() {
                 ))}
               </View>
 
+              {offeringType !== 'Products' ? (
+                <Select
+                  label="Select GeM Service Group (Dropdown)"
+                  value={selectedCategories.find((c) => GEM_SERVICE_GROUPS.some((g) => g.name === c)) ?? ''}
+                  options={GEM_SERVICE_GROUPS.map((g) => ({
+                    value: g.name,
+                    label: `${g.icon} ${g.name}`,
+                    sub: `${g.services.length} services`,
+                  }))}
+                  placeholder="Pick a GeM service group..."
+                  searchPlaceholder="Search service group..."
+                  onChange={selectGroupFromDropdown}
+                />
+              ) : null}
+
               <TextInput
                 value={catFilter}
                 onChangeText={setCatFilter}
@@ -656,6 +693,25 @@ export default function BusinessForm() {
                     </View>
                   );
                 })}
+              </View>
+
+              <View style={{ gap: 10 }}>
+                <Select
+                  label="1. Select Category / Service Group"
+                  value={activeDropdownGroup}
+                  options={dropdownGroupOptions}
+                  placeholder="Select group..."
+                  searchPlaceholder="Search group..."
+                  onChange={selectGroupFromDropdown}
+                />
+                <Select
+                  label={`2. Select from ${activeDropdownGroup || 'Group'}`}
+                  value=""
+                  options={dropdownServiceOptions}
+                  placeholder={`Choose service / keyword (${dropdownServiceOptions.length})...`}
+                  searchPlaceholder="Search services in this group..."
+                  onChange={toggleKeyword}
+                />
               </View>
 
               <TextInput
