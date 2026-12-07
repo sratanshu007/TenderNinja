@@ -12,10 +12,9 @@ export async function geminiJson<T = Record<string, unknown>>(
   }
 
   const primary = options.model || env.GEMINI_MODEL;
-  const models = [primary];
-  if (options.fallbackModel && options.fallbackModel !== primary) {
-    models.push(options.fallbackModel);
-  }
+  const models = Array.from(
+    new Set([primary, options.fallbackModel, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter((m): m is string => Boolean(m && m.trim()))),
+  );
 
   const userText = typeof user === 'string' ? user : JSON.stringify(user);
   const parts: Record<string, unknown>[] = [{ text: userText }];
@@ -40,7 +39,7 @@ export async function geminiJson<T = Record<string, unknown>>(
               responseMimeType: 'application/json',
             },
           }),
-          signal: AbortSignal.timeout(9000),
+          signal: AbortSignal.timeout(options.pdfBase64 ? 30_000 : 12_000),
         },
       );
       if (!res.ok) {
