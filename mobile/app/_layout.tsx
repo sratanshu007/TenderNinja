@@ -12,11 +12,12 @@ import { SessionProvider, useSession } from '@/lib/session';
 import { colors, font } from '@/lib/theme';
 
 /** App crash ho to safed screen ki jagah ye dikhe */
-export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14, backgroundColor: colors.bg }}>
       <Ionicons name="warning-outline" size={48} color={colors.amber} />
       <Text style={[font.h2, { textAlign: 'center' }]}>कुछ गड़बड़ हो गई / Something went wrong</Text>
+      {error?.message ? <Text style={[font.small, { textAlign: 'center', color: colors.sub }]}>{error.message}</Text> : null}
       <Button title="फिर से कोशिश करें / Try again" onPress={retry} />
     </View>
   );

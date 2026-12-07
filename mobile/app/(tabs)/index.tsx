@@ -1,6 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Notifications from 'expo-notifications';
 import { router, useFocusEffect } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -28,6 +29,8 @@ type AppNotif = {
 
 export default function Feed() {
   const { t, active, hasAccess, profile, features, settings } = useSession();
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
   const [items, setItems] = useState<Match[]>([]);
   const [notifs, setNotifs] = useState<AppNotif[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -132,6 +135,7 @@ export default function Feed() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.navy }} edges={['top', 'left', 'right']}>
+      {focused ? <StatusBar style="light" /> : null}
       <FlatList
         style={{ backgroundColor: colors.bg }}
         data={shown}

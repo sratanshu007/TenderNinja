@@ -1,9 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Notifications from 'expo-notifications';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Modal, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, NativeModules, Pressable, Text, TurboModuleRegistry, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { AppPlan } from '@/components/PlansSection';
 import { Badge, Button, Card } from '@/components/ui';
 import { backendFetch } from '@/lib/backendApi';
@@ -35,6 +34,20 @@ type OrderInit = {
   customer?: { name?: string; contact?: string };
 };
 
+function getSafeWebView(): React.ComponentType<Record<string, unknown>> | null {
+  try {
+    const hasNative =
+      Boolean(TurboModuleRegistry?.get?.('RNCWebViewModule')) ||
+      Boolean((NativeModules as Record<string, unknown>)?.RNCWebViewModule);
+    if (!hasNative) return null;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('react-native-webview');
+    return mod?.WebView ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function InAppPaymentModal({
   plan,
   onClose,
@@ -51,6 +64,7 @@ export function InAppPaymentModal({
   const [invoice, setInvoice] = useState<InvoiceRow | null>(null);
   const [busy, setBusy] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const WebViewComp = getSafeWebView();
 
   useEffect(() => {
     setStage('summary');
@@ -98,7 +112,7 @@ export function InAppPaymentModal({
         body: JSON.stringify({ plan_code: plan.code }),
       });
       setOrder(res);
-      if ((res.mode === 'order' && res.key_id && res.order_id) || res.url || res.payment_link_url) {
+      if (WebViewComp && ((res.mode === 'order' && res.key_id && res.order_id) || res.url || res.payment_link_url)) {
         setStage('checkout');
         if (res.order_id || res.payment_link_id) {
           if (pollRef.current) clearInterval(pollRef.current);
@@ -107,7 +121,16 @@ export function InAppPaymentModal({
           }, 3500);
         }
       } else {
-        throw new Error('Unable to start Razorpay checkout');
+        const payUrl = res.payment_link_url || res.url;
+        if (!payUrl) throw new Error('Unable to start Razorpay checkout');
+        setStage('waiting');
+        await Linking.openURL(payUrl);
+        if (res.order_id || res.payment_link_id) {
+          if (pollRef.current) clearInterval(pollRef.current);
+          pollRef.current = setInterval(() => {
+            checkOrderStatus(res, true);
+          }, 3500);
+        }
       }
     } catch (e) {
       Alert.alert('Razorpay', (e as Error)?.message || 'Could not start payment');
@@ -141,7 +164,7 @@ export function InAppPaymentModal({
     }
   };
 
-  const handleWebViewMessage = async (event: WebViewMessageEvent) => {
+  const handleWebViewMessage = async (event: { nativeEvent?: { data?: string } }) => {
     const raw = event?.nativeEvent?.data;
     if (!raw) return;
     try {
@@ -227,13 +250,13 @@ export function InAppPaymentModal({
         </View>
 
         <View style={{ flex: 1, backgroundColor: colors.bg }}>
-          {stage === 'checkout' && (checkoutHtml || order?.url || order?.payment_link_url) ? (
+          {stage === 'checkout' && WebViewComp && (checkoutHtml || order?.url || order?.payment_link_url) ? (
             <View style={{ flex: 1 }}>
-              <WebView
+              <WebViewComp
                 source={checkoutHtml ? { html: checkoutHtml, baseUrl: 'https://checkout.razorpay.com' } : { uri: (order?.url || order?.payment_link_url)! }}
                 originWhitelist={['*']}
                 onMessage={handleWebViewMessage}
-                onShouldStartLoadWithRequest={(req) => {
+                onShouldStartLoadWithRequest={(req: { url?: string }) => {
                   const u = req.url || '';
                   if (/^(upi|tez|phonepe|paytmmp|gpay|bhim|credpay):\/\//i.test(u)) {
                     Linking.openURL(u).catch(() => null);

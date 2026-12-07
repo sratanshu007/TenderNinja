@@ -13,9 +13,9 @@ export default function TabsLayout() {
         tabBarActiveTintColor: colors.navy,
         tabBarInactiveTintColor: '#8C9AAE',
         tabBarActiveBackgroundColor: colors.saffronSoft,
-        tabBarItemStyle: { borderRadius: 16, marginHorizontal: 3, marginVertical: 2 },
+        tabBarItemStyle: { borderRadius: 16, marginHorizontal: 1, marginVertical: 2 },
         tabBarStyle: { position: 'absolute', left: 12, right: 12, bottom: 16, height: 66, paddingBottom: 8, paddingTop: 6, paddingHorizontal: 4, borderRadius: 24, borderTopWidth: 0, backgroundColor: colors.white, shadowColor: colors.navy, shadowOpacity: 0.12, shadowRadius: 20, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
+        tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
       }}
     >
       <Tabs.Screen name="index" options={{ title: t('tabFeed'), tabBarIcon: ({ color, size }) => <Ionicons name="document-text-outline" size={size} color={color as string} /> }} />
