@@ -569,10 +569,32 @@ export async function defaultRunPythonParser(opts: {
     past_performance_pct: r.past_performance_percent ?? null,
     bid_offer_validity_days: r.bid_offer_validity_days ?? null,
     ra_qualification_rule: r.ra_qualification_rule ?? null,
-    documents: r.documents?.length ? r.documents : Array.isArray(gem.documents) ? gem.documents : [],
+    documents: cleanDocumentList(r.documents?.length ? r.documents : gem.documents),
     summary_hi: gem.summary_hi || facts.hi,
     summary_en: gem.summary_en || facts.en,
   };
+}
+
+function cleanDocumentList(docs: unknown): string[] {
+  if (!Array.isArray(docs)) return [];
+  const out: string[] = [];
+  for (const item of docs) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item
+      .replace(/\(cid:\d+\)/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[./\-\s:]+|[./\-\s:]+$/g, '');
+    if (
+      cleaned.length <= 2 ||
+      /do you want to show documents uploaded by bidders/i.test(cleaned) ||
+      item.trim().endsWith('?')
+    ) {
+      continue;
+    }
+    if (!out.includes(cleaned)) out.push(cleaned);
+  }
+  return out;
 }
 
 function emptyParsed(sourceUrl: string, fromParent: boolean): ParsedPdfDetails {
@@ -720,7 +742,7 @@ export async function getOrParseTenderDetails(
     past_performance_pct: (meta.past_performance_pct as number | null | undefined) ?? null,
     bid_offer_validity_days: (meta.bid_offer_validity_days as number | null | undefined) ?? null,
     ra_qualification_rule: (meta.ra_qualification_rule as string | null | undefined) ?? null,
-    documents: t.documents ?? [],
+    documents: cleanDocumentList(t.documents),
     summary_hi: t.summary_hi,
     summary_en: t.summary_en,
     parent_bid_id: resolved.parentBidId,
@@ -819,7 +841,7 @@ export async function getOrParseTenderDetails(
       past_performance_pct: (meta.past_performance_pct as number | null | undefined) ?? null,
       bid_offer_validity_days: (meta.bid_offer_validity_days as number | null | undefined) ?? null,
       ra_qualification_rule: (meta.ra_qualification_rule as string | null | undefined) ?? null,
-      documents: tender.documents ?? [],
+      documents: cleanDocumentList(tender.documents),
       summary_hi: tender.summary_hi,
       summary_en: tender.summary_en,
       parent_bid_id: resolved.parentBidId,
@@ -915,12 +937,11 @@ export async function getOrParseTenderDetails(
     past_performance_pct: parsed.past_performance_pct ?? null,
     bid_offer_validity_days: parsed.bid_offer_validity_days ?? null,
     ra_qualification_rule: parsed.ra_qualification_rule ?? null,
-    documents:
-      !force && tender?.documents?.length
-        ? tender.documents
-        : parsed.documents?.length
-          ? parsed.documents
-          : (tender?.documents ?? []),
+    documents: (() => {
+      const existing = cleanDocumentList(tender?.documents);
+      const fresh = cleanDocumentList(parsed.documents);
+      return !force && existing.length ? existing : fresh.length ? fresh : existing;
+    })(),
     summary_hi: keepSummary(tender?.summary_hi) ? (tender?.summary_hi ?? null) : (parsed.summary_hi ?? tender?.summary_hi ?? null),
     summary_en: keepSummary(tender?.summary_en) ? (tender?.summary_en ?? null) : (parsed.summary_en ?? tender?.summary_en ?? null),
     parent_bid_id: resolved.parentBidId,

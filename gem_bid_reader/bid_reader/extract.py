@@ -185,12 +185,24 @@ def percent(v: str | None) -> float | None:
     return float(m.group(1)) if m else None
 
 
+CID_RE = re.compile(r"\(cid:\d+\)", re.I)
+NOISE_DOC_RE = re.compile(r"do you want to show documents uploaded by bidders", re.I)
+
+
 def split_documents(v: str | None) -> list[str]:
     """'Experience Criteria,Bidder Turnover,Certificate (Requested in ATC)' -> list."""
     if not v:
         return []
     parts = re.split(r",(?![^()]*\))|\*|;", v)
-    return [p.strip(" .") for p in parts if len(p.strip(" .")) > 2][:40]
+    out: list[str] = []
+    for raw_p in parts:
+        p = CID_RE.sub("", raw_p)
+        p = re.sub(r"\s+", " ", p).strip(" .?/-:")
+        if len(p) <= 2 or NOISE_DOC_RE.search(p) or raw_p.strip().endswith("?"):
+            continue
+        if p not in out:
+            out.append(p)
+    return out[:40]
 
 
 REQUIRED_RE = re.compile(r"required[\s:/|\-]*(yes|no)\b", re.I)
