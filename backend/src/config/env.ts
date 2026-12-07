@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
 import 'dotenv/config';
 import { z } from 'zod';
 
@@ -33,8 +36,14 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: z.string().default(''),
   RAZORPAY_KEY_SECRET: z.string().default(''),
   RAZORPAY_WEBHOOK_SECRET: z.string().default(''),
+  RAZORPAY_PAYMENT_URL: z.string().default(''),
   RZ_MONTHLY_COUNT: z.coerce.number().default(60),
   RZ_YEARLY_COUNT: z.coerce.number().default(5),
+
+  // 3 Plans Price (INR) editable from .env
+  PLAN_1_PRICE_INR: z.coerce.number().default(299),
+  PLAN_2_PRICE_INR: z.coerce.number().default(799),
+  PLAN_3_PRICE_INR: z.coerce.number().default(1999),
 
   ENABLE_CRON: z.string().default('true'),
   // When true (or auto-detected on Render without Indian proxy/reader), backend serves only DB/Supabase cache and never hits GeM directly
@@ -65,4 +74,87 @@ export function isRemoteGemFetchDisabled(): boolean {
   if (flag === 'true' || flag === '1') return true;
   if (flag === 'false' || flag === '0') return false;
   return process.env.RENDER === 'true' && !env.GEM_PROXY_URL.trim() && !env.BID_READER_URL.trim();
+}
+
+export interface EnvPlan {
+  code: string;
+  tier: string;
+  name_hi: string;
+  name_en: string;
+  price_inr: number;
+  billing: string;
+  client_limit: number;
+  keyword_limit: number;
+  feat_summary: boolean;
+  feat_score: boolean;
+  feat_corrigendum: boolean;
+  badge: string;
+  sort: number;
+}
+
+function readLiveEnvNumber(key: string, fallback: number): number {
+  try {
+    const envPath = path.resolve(process.cwd(), '.env');
+    if (existsSync(envPath)) {
+      const parsed = dotenv.parse(readFileSync(envPath, 'utf8'));
+      if (parsed[key] !== undefined && parsed[key] !== '') {
+        const n = Number(parsed[key]);
+        if (Number.isFinite(n)) return n;
+      }
+    }
+  } catch {
+    // ignore file read errors and fall back to process.env
+  }
+  const n = Number(process.env[key]);
+  return Number.isFinite(n) && process.env[key] ? n : fallback;
+}
+
+export function getEnvPlans(): EnvPlan[] {
+  return [
+    {
+      code: 'basic_m',
+      tier: 'basic',
+      name_hi: 'स्टार्टर',
+      name_en: 'Starter',
+      price_inr: readLiveEnvNumber('PLAN_1_PRICE_INR', env.PLAN_1_PRICE_INR),
+      billing: 'monthly',
+      client_limit: 1,
+      keyword_limit: 5,
+      feat_summary: true,
+      feat_score: false,
+      feat_corrigendum: false,
+      badge: '',
+      sort: 1,
+    },
+    {
+      code: 'pro_m',
+      tier: 'pro',
+      name_hi: 'प्रो ग्रोथ',
+      name_en: 'Pro Growth',
+      price_inr: readLiveEnvNumber('PLAN_2_PRICE_INR', env.PLAN_2_PRICE_INR),
+      billing: 'monthly',
+      client_limit: 3,
+      keyword_limit: 15,
+      feat_summary: true,
+      feat_score: true,
+      feat_corrigendum: true,
+      badge: 'MOST POPULAR',
+      sort: 2,
+    },
+    {
+      code: 'cons_m',
+      tier: 'consultant',
+      name_hi: 'कंसल्टेंट प्रो',
+      name_en: 'Consultant Pro',
+      price_inr: readLiveEnvNumber('PLAN_3_PRICE_INR', env.PLAN_3_PRICE_INR),
+      billing: 'monthly',
+      client_limit: 10,
+      keyword_limit: 25,
+      feat_summary: true,
+      feat_score: true,
+      feat_corrigendum: true,
+      badge: 'BEST VALUE',
+      sort: 3,
+    },
+  ];
 }

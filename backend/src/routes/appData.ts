@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { env, getEnvPlans } from '../config/env.js';
 import type { DbClient } from '../db/pool.js';
 import { requireAuth } from '../middleware/auth.js';
+import { razorpayRequest } from '../services/billing/razorpay.js';
 
 const businessInputSchema = z.object({
   name: z.string().min(1).max(160),
@@ -189,14 +191,52 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
   });
 
   app.get('/api/plans', async (_req, reply) => {
-    const res = await db.query(
-      `select code, tier, name_hi, name_en, price_inr, billing, client_limit, keyword_limit,
-              feat_summary, feat_score, feat_corrigendum, sort
-       from public.plans
-       where active = true
-       order by sort asc`,
+    const envPlans = getEnvPlans();
+    return reply.send({ items: envPlans });
+  });
+
+  app.post('/api/billing/razorpay-link', { preHandler: requireAuth }, async (req, reply) => {
+    const parsed = z.object({ plan_code: z.string().min(1).max(60) }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'plan_code is required' });
+
+    const plan = getEnvPlans().find((p) => p.code === parsed.data.plan_code);
+    if (!plan) return reply.code(404).send({ error: 'Plan not found' });
+
+    if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) {
+      if (env.RAZORPAY_PAYMENT_URL.trim()) {
+        return reply.send({ url: env.RAZORPAY_PAYMENT_URL.trim(), plan });
+      }
+      return reply.code(400).send({
+        error: 'Razorpay is not configured yet. Set RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET or RAZORPAY_PAYMENT_URL in backend .env.',
+      });
+    }
+
+    const profRes = await db.query<{ full_name: string | null; phone: string | null }>(
+      `select full_name, phone from public.profiles where id = $1 limit 1`,
+      [req.authUser!.id],
     );
-    return reply.send({ items: res.rows });
+    const prof = profRes.rows[0];
+    const phoneDigits = (prof?.phone ?? '').replace(/\D/g, '');
+    const contact = phoneDigits.length >= 10 ? `+91${phoneDigits.slice(-10)}` : undefined;
+
+    const link = await razorpayRequest<{ id: string; short_url: string }>('/payment_links', 'POST', {
+      amount: Math.max(100, Math.round(plan.price_inr * 100)),
+      currency: 'INR',
+      description: `TenderNinja ${plan.name_en} (${plan.billing})`,
+      customer: {
+        name: prof?.full_name || 'TenderNinja User',
+        ...(contact ? { contact } : {}),
+      },
+      notes: {
+        profile_id: req.authUser!.id,
+        plan_code: plan.code,
+        tier: plan.tier,
+      },
+      notify: { sms: false, email: false },
+      reminder_enable: false,
+    });
+
+    return reply.send({ url: link.short_url, payment_link_id: link.id, plan });
   });
 
 const DEFAULT_SERVICES = [

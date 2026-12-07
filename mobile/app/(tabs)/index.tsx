@@ -6,6 +6,7 @@ import { Alert, FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, Vi
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BusinessSwitcher } from '@/components/BusinessSwitcher';
+import { PlansSection } from '@/components/PlansSection';
 import { TenderCard } from '@/components/TenderCard';
 import { Button, Card, Chip, Empty, Logo } from '@/components/ui';
 import { dateIN, daysLeft } from '@/lib/format';
@@ -198,9 +199,12 @@ export default function Feed() {
             </View>
           )
         }
-        ListFooterComponent={shown.length && hasAccess ? (
-          <View style={{ paddingHorizontal: 20 }}>
-            <Button title={finding ? t('finding') : t('findNow')} onPress={findNow} loading={finding} variant="secondary" icon="refresh" style={{ marginTop: 8 }} />
+        ListFooterComponent={!loading ? (
+          <View style={{ paddingHorizontal: 20, gap: 16 }}>
+            {shown.length && hasAccess ? (
+              <Button title={finding ? t('finding') : t('findNow')} onPress={findNow} loading={finding} variant="secondary" icon="refresh" style={{ marginTop: 8 }} />
+            ) : null}
+            <PlansSection title={t('allPackages')} />
           </View>
         ) : undefined}
       />

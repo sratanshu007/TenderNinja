@@ -3,6 +3,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
+import { PlansSection } from '@/components/PlansSection';
 import { SupportModal } from '@/components/SupportModal';
 import { Button, Card, Header, Screen } from '@/components/ui';
 import { backendPublicFetch } from '@/lib/backendApi';
@@ -77,25 +78,7 @@ export default function MyPlan() {
         </Card>
       ) : null}
 
-      {/* Sabhi packages: sirf jaankari. Play policy: app me price / buy button / bahar ka link nahi. */}
-      <Text style={[font.h2, { marginTop: 4 }]}>{t('allPackages')}</Text>
-      {plans.filter((p) => (isConsultant ? p.tier.startsWith('consultant') : !p.tier.startsWith('consultant'))).map((p) => {
-        const current = features?.plan_code === p.code && features?.tier !== 'trial';
-        return (
-          <Card key={p.code} style={current ? { borderWidth: 2, borderColor: colors.saffron } : undefined}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={[font.h3, { flex: 1 }]}>{baseLang(lang) === 'hi' ? p.name_hi : p.name_en}</Text>
-              {current ? <Text style={{ backgroundColor: colors.saffronSoft, color: colors.navy, fontWeight: '800', fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>{t('currentPkg')}</Text> : null}
-            </View>
-            <Feat on label={t('featAlerts')} />
-            <Feat on label={t('keywordLimit')} value={String(p.keyword_limit)} />
-            {isConsultant ? <Feat on label={t('clientLimitLbl')} value={String(p.client_limit)} /> : null}
-            <Feat on={p.feat_summary} label={t('featSummary')} />
-            <Feat on={p.feat_score} label={t('featScore')} />
-            <Feat on={p.feat_corrigendum} label={t('featCorrigendum')} />
-          </Card>
-        );
-      })}
+      <PlansSection title={t('allPackages')} />
 
       <Card>
         <Text style={font.small}>{t('planHelp')}</Text>
