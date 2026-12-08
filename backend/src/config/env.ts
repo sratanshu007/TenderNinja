@@ -24,6 +24,8 @@ const envSchema = z.object({
   MSG91_SENDER_ID: z.string().default('TDNINJ'),
   OTP_SECRET: z.string().min(8).default('dev-otp-hmac-secret-change-in-prod'),
 
+  OPENAI_API_KEY: z.string().default(''),
+  OPENAI_MODEL: z.string().default('gpt-4o-mini'),
   GEMINI_API_KEY: z.string().default(''),
   GEMINI_MODEL: z.string().default('gemini-3.8-flash'),
   GEMINI_PDF_MODEL: z.string().default('gemini-3.8-flash'),
@@ -67,6 +69,10 @@ const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>;
 export const env: Env = envSchema.parse(process.env);
+
+export function hasAiKey(): boolean {
+  return Boolean(env.OPENAI_API_KEY.trim() || env.GEMINI_API_KEY.trim());
+}
 
 /** True when this host (e.g. Render US IP without proxy/remote reader) must not call GeM directly. */
 export function isRemoteGemFetchDisabled(): boolean {

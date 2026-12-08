@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { DbClient } from '../../db/pool.js';
-import { env, isRemoteGemFetchDisabled } from '../../config/env.js';
+import { env, hasAiKey, isRemoteGemFetchDisabled } from '../../config/env.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import { extractTenderPdfWithGemini } from '../ai/gemini.js';
 import { emptyKey, getPdfStore, pdfKey } from './pdfCache.js';
@@ -117,9 +117,9 @@ export class PdfHttpError extends Error {
 }
 
 export function validateGeminiStartupConfig(): { configured: boolean } {
-  const configured = Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length > 0);
+  const configured = hasAiKey();
   if (!configured && env.NODE_ENV !== 'test') {
-    console.warn('[startup] GEMINI_API_KEY is not configured; PDF details will use regex extraction only.');
+    console.warn('[startup] OPENAI_API_KEY / GEMINI_API_KEY is not configured; PDF details will use regex extraction only.');
   }
   return { configured };
 }
@@ -538,12 +538,12 @@ export async function defaultRunPythonParser(opts: {
   }
   const r = reader.result;
 
-  // 2. Gemini (optional) only fills what the document reader could not find, plus the summary
-  let geminiError: string | null = env.GEMINI_API_KEY ? null : 'GEMINI_API_KEY is not configured';
+  // 2. AI (OpenAI gpt-4o-mini primary, Gemini fallback) fills missing fields + summary
+  let geminiError: string | null = hasAiKey() ? null : 'OPENAI_API_KEY / GEMINI_API_KEY is not configured';
   let usedGemini = false;
   let gem: Awaited<ReturnType<typeof extractTenderPdfWithGemini>> = {};
   const missing = CORE_FIELDS.filter((k) => r[k] == null).length;
-  if (env.GEMINI_API_KEY && pdfBuffer && pdfBuffer.length <= 8 * 1024 * 1024) {
+  if (hasAiKey() && pdfBuffer && pdfBuffer.length <= 8 * 1024 * 1024) {
     try {
       gem = await extractTenderPdfWithGemini(opts.title, '', pdfBuffer.toString('base64'));
       usedGemini = true;
@@ -561,7 +561,7 @@ export async function defaultRunPythonParser(opts: {
     source_pdf_url: sourceUrl,
     from_parent_bid: fromParent,
     extraction_method: usedGemini && missing > 0 ? 'regex+gemini' : 'regex',
-    gemini_configured: Boolean(env.GEMINI_API_KEY),
+    gemini_configured: hasAiKey(),
     gemini_error: geminiError,
     est_value: pick(r.estimated_value, gem.est_value_rs),
     emd,
@@ -607,7 +607,7 @@ function emptyParsed(sourceUrl: string, fromParent: boolean): ParsedPdfDetails {
     source_pdf_url: sourceUrl,
     from_parent_bid: fromParent,
     extraction_method: 'regex',
-    gemini_configured: Boolean(env.GEMINI_API_KEY),
+    gemini_configured: hasAiKey(),
     gemini_error: null,
     est_value: null,
     emd: null,
@@ -721,8 +721,8 @@ export async function getOrParseTenderDetails(
   const tender = await findTenderByIdOrExternal(db, idParam);
   const resolved = await resolveAuthoritativeBidIds(tender, idParam, deps);
 
-  if (options.requireGemini && !env.GEMINI_API_KEY) {
-    throw new PdfHttpError(503, 'GEMINI_API_KEY is not configured on the backend');
+  if (options.requireGemini && !hasAiKey()) {
+    throw new PdfHttpError(503, 'OPENAI_API_KEY or GEMINI_API_KEY is not configured on the backend');
   }
 
   const meta = (tender?.extraction_meta ?? {}) as Record<string, unknown>;
@@ -757,7 +757,7 @@ export async function getOrParseTenderDetails(
     pdf_download_path: pdfPath,
     extraction_meta: {
       ...meta,
-      gemini_configured: Boolean(env.GEMINI_API_KEY),
+      gemini_configured: hasAiKey(),
       ...extraMeta,
     },
   });
@@ -858,7 +858,7 @@ export async function getOrParseTenderDetails(
         ...meta,
         cached: true,
         unchanged_hash: true,
-        gemini_configured: Boolean(env.GEMINI_API_KEY),
+        gemini_configured: hasAiKey(),
       },
     };
   }

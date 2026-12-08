@@ -1,0 +1,50 @@
+# Dependencies & virtualenvs
+node_modules/
+**/node_modules/
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Build & framework caches
+.next/
+.expo/
+dist/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+service-account*.json
+google-services.json
+
+# Local databases, logs & runtime data
+*.db
+*.sqlite
+*.sqlite3
+*.log
+tender_scraper/logs/
+tender_scraper/latest_tenders.json
+
+# OS
+.DS_Store
+
+# Scraper runtime data
+**/debug/
+**/.browser-profile/
+.pdf-cache/
+
+# Mobile native prebuild & APK outputs
+*.apk
+/mobile/android/

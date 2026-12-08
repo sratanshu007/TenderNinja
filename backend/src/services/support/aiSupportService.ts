@@ -1,4 +1,4 @@
-import { env } from '../../config/env.js';
+import { env, hasAiKey } from '../../config/env.js';
 import type { DbClient } from '../../db/pool.js';
 import { geminiJson } from '../ai/gemini.js';
 
@@ -373,7 +373,7 @@ export async function generateSupportReply(
   };
 
   const runner = opts.geminiRunner ?? geminiJson;
-  if (env.GEMINI_API_KEY || opts.geminiRunner) {
+  if (hasAiKey() || opts.geminiRunner) {
     try {
       const aiRes = await Promise.race([
         runner<{

@@ -336,4 +336,52 @@ describe('GET /api/tenders/:id/details over HTTP', () => {
     expect(res.json().item.id).toBe(bizId);
     await app.close();
   });
+
+  it('uses OpenAI gpt-4o-mini first for PDF extraction when OPENAI_API_KEY is set', async () => {
+    const { extractTenderPdfWithGemini } = await import('../src/services/ai/gemini.js');
+    const prevKey = env.OPENAI_API_KEY;
+    const prevModel = env.OPENAI_MODEL;
+    env.OPENAI_API_KEY = 'sk-test-openai-key';
+    env.OPENAI_MODEL = 'gpt-4o-mini';
+    try {
+      const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+      vi.stubGlobal('fetch', vi.fn(async (url: unknown, init?: RequestInit) => {
+        calls.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    est_value_rs: 500000,
+                    emd_rs: 10000,
+                    turnover_req_lakh: 12,
+                    experience_req_years: 2,
+                    mse_exemption: true,
+                    startup_exemption: false,
+                    mse_preference: true,
+                    documents: ['PAN Card', 'GST Certificate'],
+                    summary_hi: '• टेस्ट सारांश',
+                    summary_en: '• Test summary',
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }));
+
+      const out = await extractTenderPdfWithGemini('Laptop Bid', 'sample', Buffer.from('%PDF-test').toString('base64'));
+      expect(calls).toHaveLength(1);
+      expect(calls[0].url).toBe('https://api.openai.com/v1/chat/completions');
+      expect(calls[0].body.model).toBe('gpt-4o-mini');
+      expect(out.est_value_rs).toBe(500000);
+      expect(out.emd_rs).toBe(10000);
+      expect(out.mse_exemption).toBe(true);
+    } finally {
+      env.OPENAI_API_KEY = prevKey;
+      env.OPENAI_MODEL = prevModel;
+    }
+  });
 });

@@ -1,0 +1,13 @@
+pdfplumber>=0.11
+pypdf>=4.0
+requests>=2.31
+PySocks>=1.7.1
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+python-multipart>=0.0.9
+# optional: used only when GeM refuses a plain download
+playwright==1.49.0
+# tests only
+pytest
+httpx
+reportlab

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { env } from '../config/env.js';
+import { env, hasAiKey } from '../config/env.js';
 import type { DbClient } from '../db/pool.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
 import { geminiJson } from '../services/ai/gemini.js';
@@ -172,7 +172,7 @@ export function registerTenderRoutes(app: FastifyInstance, db: DbClient, pdfDeps
     }
     const baseReason = row.reason_hi || row.reason_en || null;
     const baseSummary = row.summary_hi || row.summary_en || null;
-    if (!env.GEMINI_API_KEY || (!baseReason && !baseSummary)) {
+    if (!hasAiKey() || (!baseReason && !baseSummary)) {
       return reply.send({ reason: baseReason, summary: baseSummary });
     }
     try {
