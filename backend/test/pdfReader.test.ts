@@ -312,6 +312,10 @@ describe('GET /api/tenders/:id/details over HTTP', () => {
     const bizId = '53b5097e-42dc-4405-9a35-d9f0159d340a';
     const { db } = fakeDb([
       {
+        match: /select keywords, keyword_swaps from public\.businesses/i,
+        rows: [{ keywords: ['Security Manpower Service (Version 2.0)'], keyword_swaps: {} }],
+      },
+      {
         match: /update public\.businesses/i,
         rows: [{ id: bizId, name: 'Test Firm', turnover_lakh: 300, experience_years: 2, max_value_lakh: 50 }],
       },

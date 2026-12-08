@@ -206,6 +206,22 @@ const firstStr = (v: unknown) => {
   return x == null ? null : String(x).trim() || null;
 };
 
+/** Keyword is relevant only if the whole phrase, or EVERY significant word of it, is in the text. */
+function kwMatchesText(keyword: string, text: string): boolean {
+  const kl = keyword.toLowerCase().trim();
+  if (!kl) return false;
+  const hay = text.toLowerCase();
+  if (hay.includes(kl)) return true;
+  const stop = new Set(['and', 'for', 'the', 'with', 'of', 'in', 'on', 'to', 'a', 'an', 'or']);
+  const stem = (w: string) =>
+    w.length > 4 && w.endsWith('ies') ? w.slice(0, -3) + 'y'
+    : w.length > 4 && w.endsWith('es') ? w.slice(0, -2)
+    : w.length > 3 && w.endsWith('s') ? w.slice(0, -1)
+    : w;
+  const tokens = kl.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2 && !stop.has(w)).map(stem);
+  return tokens.length > 0 && tokens.every((t) => hay.includes(t));
+}
+
 /** Jab local :3000 web server band ho, tab phone se seedha GeM BidPlus se live tenders fetch karo */
 async function fetchLiveGemDirect(biz: Business): Promise<Match[]> {
   const kws = (biz.keywords ?? []).map((k) => k.trim()).filter(Boolean).slice(0, 3);
@@ -256,6 +272,8 @@ async function fetchLiveGemDirect(biz: Business): Promise<Match[]> {
       const parentBidNo = firstStr(d.b_bid_number_parent);
       if (!bidNo || seen.has(bidNo)) continue;
       const title = firstStr(d.b_category_name) || bidNo;
+      // GeM full-text search also hits random words inside the bid; keep only titles that really match the keyword
+      if (!kwMatchesText(kw, title)) continue;
       const hay = `${title} ${firstStr(d.ba_official_details_deptName) ?? ''} ${firstStr(d.ba_official_details_orgName) ?? ''}`.toLowerCase();
       if (exclude.some((w) => hay.includes(w))) continue;
 

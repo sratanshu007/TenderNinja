@@ -92,6 +92,7 @@ create table if not exists public.businesses (
   products text,
   certifications text[] not null default '{}',
   past_orders jsonb not null default '[]'::jsonb,
+  keyword_swaps jsonb not null default '{}'::jsonb,
   bank_name text,
   ifsc text,
   preferred_states text[] not null default '{}',

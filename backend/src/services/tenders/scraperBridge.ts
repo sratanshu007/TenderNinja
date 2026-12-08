@@ -1,3 +1,4 @@
+import { matchedKeywords } from './keywordMatch.js';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -186,8 +187,10 @@ export async function storeScraperRows(db: DbClient, rows: ScraperTenderRow[], k
     const { parentId, parentNo } = parentInfoFromRaw(raw);
     const meta = parentId ? { parent_bid_id: parentId, parent_bid_number: parentNo } : null;
     const docUrl = (Array.isArray(r.attachment_urls) && r.attachment_urls[0]) || r.detail_url || null;
-    const hay = `${r.title} ${r.description ?? ''} ${r.department ?? ''}`.toLowerCase();
-    const hits = kws.filter((k) => hay.includes(k.toLowerCase()));
+    const hay = `${r.title} ${r.description ?? ''}`;
+    const hits = matchedKeywords(kws, hay);
+    // Not related to any searched keyword -> do not store it
+    if (!hits.length) continue;
 
     const up = await db.query<{ id: string }>(
       `insert into public.tenders
@@ -220,7 +223,7 @@ export async function storeScraperRows(db: DbClient, rows: ScraperTenderRow[], k
         r.detail_url ?? docUrl ?? 'https://bidplus.gem.gov.in/all-bids',
         docUrl,
         r.description ?? null,
-        hits.length ? hits : kws,
+        hits,
         JSON.stringify(raw),
         meta ? JSON.stringify(meta) : null,
       ],

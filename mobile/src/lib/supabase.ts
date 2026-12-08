@@ -65,6 +65,8 @@ export interface Business {
   name: string;
   whatsapp: string | null;
   keywords: string[];
+  /** Free trial: slots whose keyword was already replaced, e.g. {"0":1} */
+  keyword_swaps?: Record<string, number> | null;
   exclude_words: string[];
   sources: string[];
   max_value_lakh: number | null;

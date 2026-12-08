@@ -1,5 +1,0 @@
-# What the TenderNinja backend needs to read bid PDFs (no browser, no test tools)
-pdfplumber>=0.11
-pypdf>=4.0
-requests>=2.31
-PySocks>=1.7.1

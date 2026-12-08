@@ -16,10 +16,10 @@ async function fetchGemPdfBuffer(bidId: string): Promise<ArrayBuffer | null> {
   return buf;
 }
 
-async function parsePdfWithGemini(buf: ArrayBuffer) {
-  const key = process.env.GEMINI_API_KEY;
+async function parsePdfWithOpenAI(buf: ArrayBuffer) {
+  const key = process.env.OPENAI_API_KEY;
   if (!key || buf.byteLength > 8 * 1024 * 1024) return null;
-  const model = process.env.GEMINI_PDF_MODEL || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = process.env.OPENAI_PDF_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini';
   const b64 = Buffer.from(buf).toString('base64');
   const prompt = [
     'Extract exact factual values from this Indian GeM Tender Bid PDF and return ONLY JSON.',
@@ -31,28 +31,27 @@ async function parsePdfWithGemini(buf: ArrayBuffer) {
     '"summary_hi":"📋 GeM पोर्टल — आधिकारिक बिड सारांश\\n• ... (5-7 detailed Hindi bullet points covering Item/BOQ, Quantity, Department, Experience, MSE/Startup Relaxation, MSE Preference, Closing Date, and Required Documents without guessing missing values)"}',
   ].join('\n');
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: 'application/pdf', data: b64 } },
-            ],
-          },
-        ],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 1200, responseMimeType: 'application/json' },
-      }),
-    },
-  );
+  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'file', file: { filename: 'tender.pdf', file_data: `data:application/pdf;base64,${b64}` } },
+          ],
+        },
+      ],
+      response_format: { type: 'json_object' },
+      max_completion_tokens: 1600,
+    }),
+  });
   if (!res.ok) return null;
-  const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  const raw = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+  const json = (await res.json()) as { choices?: { message?: { content?: string | null } }[] };
+  const raw = json.choices?.[0]?.message?.content ?? '';
   const cleaned = raw.replace(/^```json\s*|```\s*$/gi, '').trim();
   return JSON.parse(cleaned || '{}') as Record<string, unknown>;
 }
@@ -84,7 +83,7 @@ export async function GET(req: Request) {
   }
 
   if (searchParams.get('details') === '1') {
-    const parsed = await parsePdfWithGemini(buf).catch(() => null);
+    const parsed = await parsePdfWithOpenAI(buf).catch(() => null);
     return NextResponse.json({
       ...(parsed ?? {}),
       from_parent_bid: fromParentBid,

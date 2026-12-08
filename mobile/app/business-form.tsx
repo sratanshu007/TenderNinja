@@ -123,6 +123,8 @@ export default function BusinessForm() {
   // Screen 8
   const [maxValueLakh, setMaxValueLakh] = useState<number | null>(50);
   const [saving, setSaving] = useState(false);
+  // Free trial: slot being replaced (a keyword slot can be replaced only once)
+  const [replaceIdx, setReplaceIdx] = useState<number | null>(null);
 
   useEffect(() => {
     AsyncStorage.getItem('ts.upWaitlist').then((v) => {
@@ -213,7 +215,52 @@ export default function BusinessForm() {
     });
   };
 
+  // ---- Free trial keyword rule: every saved keyword can be changed only ONCE ----
+  const trialLocked = features?.tier === 'trial' && !!editing;
+  const savedKeywords = editing?.keywords ?? [];
+  const usedSwaps = editing?.keyword_swaps ?? {};
+  const isSavedSlot = (idx: number) => trialLocked && idx < savedKeywords.length;
+  const isSwapUsed = (idx: number) => isSavedSlot(idx) && !!usedSwaps[String(idx)];
+
+  const onSlotPress = (idx: number) => {
+    const kw = selectedKeywords[idx];
+    if (!kw) return;
+    if (!isSavedSlot(idx)) {
+      setSelectedKeywords((cur) => cur.filter((_, i) => i !== idx));
+      return;
+    }
+    if (isSwapUsed(idx)) {
+      Alert.alert('Free trial', `"${savedKeywords[idx]}" ko aap ek baar badal chuke ho. Free trial me har keyword sirf ek baar badal sakte ho.\n\nEach keyword can be changed only once in the free trial.`);
+      return;
+    }
+    if (replaceIdx === idx) { setReplaceIdx(null); return; }
+    setReplaceIdx(idx);
+    Alert.alert('Keyword badlein', `"${kw}" ko badalne ke liye neeche se naya keyword chuno. Ye sirf EK baar ho sakta hai.\n\nPick the new keyword below - this slot can be changed only once.`);
+  };
+
   const toggleKeyword = (kw: string) => {
+    if (trialLocked) {
+      setSelectedKeywords((cur) => {
+        if (cur.includes(kw)) {
+          const idx = cur.indexOf(kw);
+          if (!isSavedSlot(idx)) return cur.filter((k) => k !== kw);
+          Alert.alert('Free trial', 'Free trial me keyword hata nahi sakte, sirf ek baar badal sakte ho. Keyword par tap karke badlein.');
+          return cur;
+        }
+        if (replaceIdx != null) {
+          const next = [...cur];
+          next[replaceIdx] = kw;
+          setReplaceIdx(null);
+          return next;
+        }
+        if (cur.length >= kwLimit) {
+          Alert.alert('Keyword Limit', 'Pehle jis keyword ko badalna hai us par tap karo, phir naya chuno (har keyword sirf ek baar).');
+          return cur;
+        }
+        return [...cur, kw];
+      });
+      return;
+    }
     setSelectedKeywords((cur) => {
       if (cur.includes(kw)) return cur.filter((k) => k !== kw);
       if (cur.length >= kwLimit) {
@@ -641,9 +688,21 @@ export default function BusinessForm() {
                 {Array.from({ length: kwLimit }).map((_, idx) => {
                   const kw = selectedKeywords[idx];
                   return kw ? (
-                    <Pressable key={kw} onPress={() => toggleKeyword(kw)} style={styles.kwSlotFilled}>
+                    <Pressable
+                      key={`${kw}-${idx}`}
+                      onPress={() => (trialLocked ? onSlotPress(idx) : toggleKeyword(kw))}
+                      style={[
+                        styles.kwSlotFilled,
+                        isSwapUsed(idx) && { opacity: 0.6 },
+                        replaceIdx === idx && { borderWidth: 2, borderColor: colors.white },
+                      ]}
+                    >
                       <Text style={{ color: colors.white, fontSize: 12, fontWeight: '700' }}>{kw}</Text>
-                      <Ionicons name="close" size={14} color={colors.white} />
+                      <Ionicons
+                        name={isSwapUsed(idx) ? 'lock-closed' : isSavedSlot(idx) ? 'swap-horizontal' : 'close'}
+                        size={14}
+                        color={colors.white}
+                      />
                     </Pressable>
                   ) : (
                     <View key={`slot-${idx}`} style={styles.kwSlotEmpty}>

@@ -1,4 +1,5 @@
 import type { NormalizedBusinessProfile } from './profileExtractor.js';
+import { keywordMatchesText } from './keywordMatch.js';
 
 export type CheckStatus = 'PASS' | 'FAIL' | 'UNKNOWN' | 'EXEMPTED';
 
@@ -77,7 +78,6 @@ export function evaluateTenderEligibility(
     tender.department,
     tender.organisation,
     tender.ministry,
-    ...(tender.keywordsHit ?? []),
   ]
     .filter(Boolean)
     .join(' ')
@@ -88,22 +88,11 @@ export function evaluateTenderEligibility(
     return null;
   }
 
-  const matchedKeywords = profile.offerings.keywords.filter((k) => {
-    const kl = k.toLowerCase().trim();
-    if (hay.includes(kl)) return true;
-    const words = kl.split(/[\s&,/]+/).filter((w) => w.length >= 4);
-    return words.length > 0 && words.some((w) => hay.includes(w));
-  });
+  // Only the tender's own text counts (tenders.keywords_hit is NOT trusted: it only says which
+  // search term fetched the row). Every significant word of a keyword must be present.
+  const matchedKeywords = profile.offerings.keywords.filter((k) => keywordMatchesText(k, hay));
   if (profile.offerings.keywords.length > 0 && matchedKeywords.length === 0) {
-    // Also check product description tokens if exact keyword phrase didn't match
-    const prodTokens = (profile.offerings.productsText ?? '')
-      .toLowerCase()
-      .split(/[,;/]+/)
-      .map((s) => s.trim())
-      .filter((s) => s.length >= 3);
-    if (!prodTokens.some((tok) => hay.includes(tok))) {
-      return null;
-    }
+    return null;
   }
 
   const checks: EligibilityCheck[] = [];
