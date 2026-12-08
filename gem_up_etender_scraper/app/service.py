@@ -44,14 +44,17 @@ def purge_closed(portal: str | None = None, db=None) -> int:
 
 def save_records(portal, raw_records):
     inserted = updated = 0
+    now = datetime.now(timezone.utc)
     with SessionLocal() as db:
         for raw in raw_records:
             attachments = raw.get("attachment_urls") or []
             item = map_fields(raw, portal, attachments=attachments)
             if not item.get("tender_id"):
                 continue
+            closing = item.get("closing_date")
+            if closing is not None and closing < now:
+                continue
             existing = db.scalar(select(Tender).where(Tender.portal == portal, Tender.tender_id == item["tender_id"]))
-            now = datetime.now(timezone.utc)
             if existing:
                 for key, value in item.items():
                     if key in ("portal", "tender_id", "raw_data") or value in (None, "", []):
@@ -72,6 +75,7 @@ def save_records(portal, raw_records):
 
 
 def run_collector(portal, keywords=None, max_pages=10, headless=None, run_id=None):
+    purge_closed(portal)
     with SessionLocal() as db:
         if run_id is None:
             run = ScrapeRun(portal=portal, status="running")
@@ -105,6 +109,7 @@ def run_collector(portal, keywords=None, max_pages=10, headless=None, run_id=Non
             records = collector.collect(keywords=keywords, max_pages=max_pages, on_page=_on_page)
         ins, upd = save_records(portal, records)
         refresh_statuses()
+        purged_count = purge_closed(portal)
         with SessionLocal() as db:
             run = db.get(ScrapeRun, run_id)
             run.status = "completed"

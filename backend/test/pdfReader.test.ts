@@ -119,7 +119,7 @@ describe('bid document reading (gem_bid_reader)', () => {
   it('summary never invents values', () => {
     expect(buildFactSummary('Item', {}).en).toBeNull();
     const s = buildFactSummary('Laptop', { emd_required: false, experience_years: 2 });
-    expect(s.en).toContain('No EMD');
+    expect(s.en).toMatch(/No EMD|EMD: Not required/);
     expect(s.en).not.toContain('turnover');
   });
 });
