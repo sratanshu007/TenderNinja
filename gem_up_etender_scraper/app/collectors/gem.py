@@ -74,6 +74,12 @@ def normalize_gem_doc(doc: dict) -> dict | None:
     out = {f"gem_{k}": v for k, v in flat.items()}
     out["tender_id"] = bid_no
     out["title"] = pick("category_name", "items", "item_name", "b_category", exclude=("id",))
+    boq_title = pick("bbt_title")
+    full_cats = pick("bd_category_name")
+    desc_parts = [str(p).strip() for p in (boq_title, full_cats) if p and str(p).strip() and str(p).strip() != str(out.get("title") or "").strip()]
+    if desc_parts:
+        out["description"] = " — ".join(dict.fromkeys(desc_parts))[:2000]
+    out["category"] = pick("b_category_name", "category_name", "b_cat_id")
     out["ministry"] = pick("minname", "ministry")
     out["department"] = pick("deptname", "department")
     qty = pick("total_quantity", "quantity")
