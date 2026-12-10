@@ -9,9 +9,9 @@ from app.service import purge_closed, run_collector
 
 if __name__=="__main__":
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    p=argparse.ArgumentParser(); p.add_argument("portal",choices=["GEM","UP_ETENDER"]); p.add_argument("--keywords",default=""); p.add_argument("--max-pages",type=int,default=10); p.add_argument("--headless",action=argparse.BooleanOptionalAction,default=None); p.add_argument("--dump-json",default=""); p.add_argument("--purge-closed",action="store_true")
+    p=argparse.ArgumentParser(); p.add_argument("portal",choices=["GEM","UP_ETENDER"]); p.add_argument("--keywords",default=""); p.add_argument("--max-pages",type=int,default=10); p.add_argument("--max-minutes",type=int,default=0); p.add_argument("--headless",action=argparse.BooleanOptionalAction,default=None); p.add_argument("--dump-json",default=""); p.add_argument("--purge-closed",action="store_true")
     a=p.parse_args(); init_db(); terms=[x.strip() for x in a.keywords.split(",") if x.strip()] or None
-    out=run_collector(a.portal,terms,a.max_pages,a.headless)
+    out=run_collector(a.portal,terms,a.max_pages,a.headless,max_seconds=a.max_minutes*60 if a.max_minutes else None)
     if a.purge_closed:
         purged=purge_closed(a.portal)
         out["purged_closed"]=purged

@@ -1,4 +1,3 @@
-import { matchedKeywords } from './keywordMatch.js';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -89,13 +88,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function syncFromScraperService(
   db: DbClient,
   keywords: string[],
-  opts: { fetcher?: FetchLike; waitMs?: number; pollMs?: number; maxKeywords?: number; maxPages?: number; preferCli?: boolean } = {},
+  opts: { fetcher?: FetchLike; waitMs?: number; pollMs?: number; maxKeywords?: number; maxPages?: number; preferCli?: boolean; maxMinutes?: number; headless?: boolean } = {},
 ): Promise<{ scraped: number; stored: number }> {
   const kws = keywords.map((k) => k.trim()).filter(Boolean).slice(0, opts.maxKeywords ?? 5);
   if (!kws.length) return { scraped: 0, stored: 0 };
 
   const fetcher = opts.fetcher ?? fetch;
-  const waitMs = opts.waitMs ?? 10 * 60_000; // daily job: give the scrape up to 10 minutes
+  const maxMinutes = opts.maxMinutes ?? env.GEM_FETCH_WINDOW_MINUTES; // the scraper stops itself after this long
+  const waitMs = opts.waitMs ?? maxMinutes * 60_000;
   const pollMs = opts.pollMs ?? 2_000;
   const maxPages = Math.max(1, Math.min(opts.maxPages ?? 3, 10));
   const kwParam = kws.join(',');
@@ -110,7 +110,7 @@ export async function syncFromScraperService(
     // 1. Start a scrape. The service answers at once with a run_id and works in the background.
     const started = await fetchJson<{ run_id?: number }>(
       fetcher,
-      `${baseUrl}/scrape/GEM?keywords=${encodeURIComponent(kwParam)}&max_pages=${maxPages}&headless=true`,
+      `${baseUrl}/scrape/GEM?keywords=${encodeURIComponent(kwParam)}&max_pages=${maxPages}&max_minutes=${maxMinutes}&headless=true`,
       { method: 'POST', headers },
       10_000,
     );
@@ -154,11 +154,12 @@ export async function syncFromScraperService(
           '-m', 'app.cli', 'GEM',
           '--keywords', kwParam,
           '--max-pages', String(maxPages),
-          '--headless',
+          '--max-minutes', String(maxMinutes),
+          opts.headless === false ? '--no-headless' : '--headless',
           '--purge-closed',
           '--dump-json', dumpPath,
         ],
-        { cwd: SCRAPER_DIR, env: scraperEnv, timeout: 600_000, maxBuffer: 10 * 1024 * 1024 },
+        { cwd: SCRAPER_DIR, env: scraperEnv, timeout: (maxMinutes + 2) * 60_000, maxBuffer: 10 * 1024 * 1024 },
       ).catch((err: { message?: string; stderr?: string }) => {
         const detail = (err.stderr || err.message || '').trim().slice(-400);
         console.warn(`[scraper-cli] exited with error: ${detail}`);
@@ -187,10 +188,8 @@ export async function storeScraperRows(db: DbClient, rows: ScraperTenderRow[], k
     const { parentId, parentNo } = parentInfoFromRaw(raw);
     const meta = parentId ? { parent_bid_id: parentId, parent_bid_number: parentNo } : null;
     const docUrl = (Array.isArray(r.attachment_urls) && r.attachment_urls[0]) || r.detail_url || null;
-    const hay = `${r.title} ${r.description ?? ''}`;
-    const hits = matchedKeywords(kws, hay);
-    // Not related to any searched keyword -> do not store it
-    if (!hits.length) continue;
+    const hay = `${r.title} ${r.description ?? ''} ${r.department ?? ''}`.toLowerCase();
+    const hits = kws.filter((k) => hay.includes(k.toLowerCase()));
 
     const up = await db.query<{ id: string }>(
       `insert into public.tenders
@@ -223,7 +222,7 @@ export async function storeScraperRows(db: DbClient, rows: ScraperTenderRow[], k
         r.detail_url ?? docUrl ?? 'https://bidplus.gem.gov.in/all-bids',
         docUrl,
         r.description ?? null,
-        hits,
+        hits.length ? hits : kws,
         JSON.stringify(raw),
         meta ? JSON.stringify(meta) : null,
       ],

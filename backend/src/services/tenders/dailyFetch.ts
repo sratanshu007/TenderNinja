@@ -7,8 +7,6 @@ import type { PdfServiceDeps } from './pdfService.js';
 import { syncFromScraperService } from './scraperBridge.js';
 
 export const DAILY_JOB = 'gem-daily-fetch';
-const MAX_FAILED_ATTEMPTS_PER_DAY = 3;
-const RETRY_AFTER_FAILURE_MS = 2 * 60 * 60 * 1000;
 
 /** Removes expired/closed tenders from public.tenders (cascades stale matches/docs; preserves service_requests via ON DELETE SET NULL). */
 export async function purgeClosedTenders(db: DbClient): Promise<number> {
@@ -44,21 +42,40 @@ export async function gemFetchStatusToday(db: DbClient): Promise<DailyStatus> {
   };
 }
 
+/**
+ * GeM is scraped ONE time per India day, inside the fetch window only (default 06:00-06:30).
+ * A failed or blocked attempt is not retried the same day: hammering GeM again is what gets the IP blocked.
+ */
 export function canFetchNow(s: DailyStatus, now = Date.now()): { allowed: boolean; reason: string } {
   if (s.okToday) return { allowed: false, reason: 'already_fetched_today' };
-  if (s.failedToday >= MAX_FAILED_ATTEMPTS_PER_DAY) return { allowed: false, reason: 'too_many_failures_today' };
-  if (s.failedToday > 0 && s.lastRunAt && now - s.lastRunAt.getTime() < RETRY_AFTER_FAILURE_MS) {
-    return { allowed: false, reason: 'retry_later' };
-  }
+  if (s.failedToday > 0) return { allowed: false, reason: 'already_attempted_today' };
+  if (!isWithinFetchWindow(new Date(now))) return { allowed: false, reason: 'outside_fetch_window' };
   return { allowed: true, reason: 'due' };
 }
 
-/** True once India time has passed GEM_DAILY_FETCH_TIME today (used by the hourly catch-up). */
-export function isPastDailyTime(now = new Date(), time = env.GEM_DAILY_FETCH_TIME): boolean {
+/**
+ * Gate for a run started by hand on this computer (npm run sync:india). The time window does not apply - the
+ * operator picks the moment - but the rest does: one scrape a day, and a failed/blocked one is not repeated the
+ * same day unless the operator says so with --force.
+ */
+export function canRunManualScrape(s: DailyStatus, force: boolean): { allowed: boolean; reason: string } {
+  if (force) return { allowed: true, reason: 'forced' };
+  if (s.okToday) return { allowed: false, reason: 'already_fetched_today' };
+  if (s.failedToday > 0) return { allowed: false, reason: 'already_attempted_today' };
+  return { allowed: true, reason: 'due' };
+}
+
+/** True from GEM_DAILY_FETCH_TIME until GEM_FETCH_WINDOW_MINUTES later, India time. */
+export function isWithinFetchWindow(
+  now = new Date(),
+  time = env.GEM_DAILY_FETCH_TIME,
+  windowMinutes = env.GEM_FETCH_WINDOW_MINUTES,
+): boolean {
   const [h, m] = time.split(':').map(Number);
   const ist = new Date(now.getTime() + 330 * 60 * 1000);
   const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
-  return minutes >= h * 60 + m;
+  const start = h * 60 + m;
+  return minutes >= start && minutes < start + windowMinutes;
 }
 
 export interface DailyFetchResult {
@@ -69,8 +86,8 @@ export interface DailyFetchResult {
 }
 
 /**
- * Fetches GeM tender listings at most once per India day (a failed attempt may be retried
- * after 2 hours, up to 3 times). Every caller - the cron job, "match now", the admin button -
+ * Fetches GeM tender listings once per India day, only inside the fetch window, never retried the
+ * same day. Every caller - the cron job, "match now", the admin button -
  * goes through here, so GeM is not asked again the same day. Pass force=true to override (admin).
  */
 export async function runDailyGemFetch(
@@ -86,7 +103,7 @@ export async function runDailyGemFetch(
     if (!gate.allowed) return { ran: false, reason: gate.reason };
   }
 
-  const lock = await runWithJobLock(db, DAILY_JOB, 1800, opts.instanceId ?? `backend-${process.pid}`, async () => {
+  const lock = await runWithJobLock(db, DAILY_JOB, (env.GEM_FETCH_WINDOW_MINUTES + 5) * 60, opts.instanceId ?? `backend-${process.pid}`, async () => {
     const purgedClosed = await purgeClosedTenders(db).catch(() => 0);
     const kwRes = await db.query<{ kw: string }>(
       `select distinct unnest(keywords) as kw from public.businesses where active = true limit 50`,
@@ -95,7 +112,11 @@ export async function runDailyGemFetch(
     if (!kws.length) return { ok: true, purgedClosed, keywords: 0, note: 'no business keywords yet' };
 
     // 1. scraper service (if running); 2. GeM listing API as fallback
-    const scraper = await syncFromScraperService(db, kws, { maxKeywords: 50 }).catch((e: Error) => ({
+    const scraper = await syncFromScraperService(db, kws, {
+      maxKeywords: 50,
+      waitMs: env.GEM_FETCH_WINDOW_MINUTES * 60_000,
+      maxMinutes: env.GEM_FETCH_WINDOW_MINUTES,
+    }).catch((e: Error) => ({
       scraped: 0, stored: 0, error: e.message,
     }));
     let api: { fetched: number; inserted: number } | null = null;

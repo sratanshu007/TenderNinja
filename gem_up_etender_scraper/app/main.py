@@ -63,10 +63,10 @@ def require_write_auth(x_api_key: str | None = Header(default=None)):
         raise HTTPException(401, "Invalid API key")
 
 
-def _run_background_scrape(portal: str, terms, max_pages: int, headless: bool | None, run_id: int):
+def _run_background_scrape(portal: str, terms, max_pages: int, headless: bool | None, run_id: int, max_seconds: int | None = None):
     lock = _PORTAL_LOCKS[portal]
     try:
-        run_collector(portal, terms, max_pages, headless, run_id=run_id)
+        run_collector(portal, terms, max_pages, headless, run_id=run_id, max_seconds=max_seconds)
     except Exception as exc:
         log.error("Background scrape %s (run_id=%s) ended with error: %s", portal, run_id, exc)
     finally:
@@ -85,6 +85,7 @@ def scrape(
     keywords: str | None = None,
     max_pages: int = 10,
     headless: bool | None = None,
+    max_minutes: int | None = None,
 ):
     portal = portal.upper()
     if portal not in ("GEM", "UP_ETENDER"):
@@ -102,7 +103,8 @@ def scrape(
             db.commit()
             db.refresh(run)
             run_id = run.id
-        background_tasks.add_task(_run_background_scrape, portal, terms, clamped_pages, headless, run_id)
+        max_seconds = max(1, min(max_minutes, 120)) * 60 if max_minutes else None
+        background_tasks.add_task(_run_background_scrape, portal, terms, clamped_pages, headless, run_id, max_seconds)
         return {"run_id": run_id, "portal": portal, "status": "running"}
     except Exception:
         lock.release()

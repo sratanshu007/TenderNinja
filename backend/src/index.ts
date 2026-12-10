@@ -14,14 +14,14 @@ import { registerSupportRoutes, type SupportRouteDeps } from './routes/support.j
 import { registerTenderRoutes } from './routes/tenders.js';
 import { registerWebhookRoutes } from './routes/webhooks.js';
 import { startScheduler } from './scheduler/cron.js';
-import { validateGeminiStartupConfig, type PdfServiceDeps } from './services/tenders/pdfService.js';
+import { validateLlmStartupConfig, type PdfServiceDeps } from './services/tenders/pdfService.js';
 
 export async function buildApp(
   dbOverride?: DbClient,
   pdfDeps: PdfServiceDeps = {},
   supportDeps: SupportRouteDeps = {},
 ) {
-  validateGeminiStartupConfig();
+  validateLlmStartupConfig();
   const app = Fastify({ logger: env.NODE_ENV !== 'test', trustProxy: true });
 
   await app.register(helmet);

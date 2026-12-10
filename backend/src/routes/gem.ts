@@ -54,7 +54,7 @@ export function registerGemRoutes(app: FastifyInstance, db: DbClient, pdfDeps: P
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid query parameters' });
     const q = parsed.data;
 
-    const conds: string[] = [`source = 'GEM'`, `(end_date is null or end_date > now())`];
+    const conds: string[] = [`source = 'GEM'`];
     const params: unknown[] = [];
     const addParam = (val: unknown) => {
       params.push(val);

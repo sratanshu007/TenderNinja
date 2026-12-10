@@ -1,4 +1,4 @@
-import { extractTenderPdfWithGemini } from '../ai/gemini.js';
+import { extractTenderPdfWithLLM } from '../ai/openai.js';
 
 export interface PdfPipelineResult {
   pdfType: 'selectable_text' | 'scanned_or_garbled';
@@ -42,7 +42,7 @@ export function inspectPdfTextQuality(rawText: string) {
  * Full PDF & Document Parsing Pipeline:
  * 1. Inspects embedded text (selectable vs scanned/garbled Hindi)
  * 2. Normalizes Hindi Unicode (NFC)
- * 3. Uses Gemini OCR + structured extraction when needed (preserving original Hindi text)
+ * 3. Uses OpenAI to read + structured extraction when needed (preserving original Hindi text)
  * 4. Flags low-confidence extractions as "needs_manual_verification"
  */
 export async function processTenderPdf(opts: {
@@ -63,7 +63,7 @@ export async function processTenderPdf(opts: {
         ? opts.pdfBytes.toString('base64')
         : undefined;
     if (pdfBase64 || normalizedText.length > 0) {
-      extractedFields = await extractTenderPdfWithGemini(opts.title, normalizedText, pdfBase64);
+      extractedFields = { ...(await extractTenderPdfWithLLM(opts.title, normalizedText, pdfBase64)) };
       if (pdfBase64) ocrUsed = true;
       ocrConfidence = ocrUsed ? 0.84 : 0.94;
     }

@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { env, hasAiKey } from '../config/env.js';
+import { env } from '../config/env.js';
 import type { DbClient } from '../db/pool.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
-import { geminiJson } from '../services/ai/gemini.js';
+import { llmConfigured, llmJson } from '../services/ai/openai.js';
 import { evaluateTenderEligibility } from '../services/tenders/eligibilityEngine.js';
 import { canFetchNow, gemFetchStatusToday, runDailyGemFetch, runEnrichment } from '../services/tenders/dailyFetch.js';
 import {
@@ -40,7 +40,7 @@ const pdfQuerySchema = z.object({
 
 const detailsQuerySchema = z.object({
   parent_id: z.string().regex(/^\d+$/).optional(),
-  require_gemini: z.enum(['0', '1', 'true', 'false']).optional(),
+  require_llm: z.enum(['0', '1', 'true', 'false']).optional(),
   force: z.enum(['0', '1', 'true', 'false']).optional(),
 });
 
@@ -77,10 +77,8 @@ export function registerTenderRoutes(app: FastifyInstance, db: DbClient, pdfDeps
                   row_to_json(t.*) as tenders
            from public.matches m
            join public.tenders t on t.id = m.tender_id
-           where m.business_id = $1
-             and m.status <> 'skipped'
-             and (t.end_date is null or t.end_date > now())
-           order by t.created_at desc, m.score desc nulls last
+           where m.business_id = $1 and m.status <> 'skipped'
+           order by m.score desc nulls last, m.created_at desc
            limit 150`,
       statusList.length ? [businessId, statusList] : [businessId],
     );
@@ -172,11 +170,11 @@ export function registerTenderRoutes(app: FastifyInstance, db: DbClient, pdfDeps
     }
     const baseReason = row.reason_hi || row.reason_en || null;
     const baseSummary = row.summary_hi || row.summary_en || null;
-    if (!hasAiKey() || (!baseReason && !baseSummary)) {
+    if (!llmConfigured() || (!baseReason && !baseSummary)) {
       return reply.send({ reason: baseReason, summary: baseSummary });
     }
     try {
-      const out = await geminiJson<{ reason?: string | null; summary?: string | null }>(
+      const out = await llmJson<{ reason?: string | null; summary?: string | null }>(
         `Translate the provided tender match reason and summary into language code "${body.lang}". Preserve numbers, dates, and bid IDs. Return JSON {"reason":"...","summary":"..."}.`,
         { reason: baseReason, summary: baseSummary },
         { maxTokens: 900 },
@@ -524,12 +522,12 @@ export function registerTenderRoutes(app: FastifyInstance, db: DbClient, pdfDeps
           }
         }
 
-        const requireGemini = q.require_gemini === '1' || q.require_gemini === 'true';
+        const requireLlm = q.require_llm === '1' || q.require_llm === 'true';
         const force = q.force === '1' || q.force === 'true';
         const details = await getOrParseTenderDetails(
           db,
           id,
-          { requireGemini, force, userId: req.authUser!.id },
+          { requireLlm, force, userId: req.authUser!.id },
           pdfDeps,
         );
         return reply.send(details);

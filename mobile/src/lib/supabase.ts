@@ -65,8 +65,6 @@ export interface Business {
   name: string;
   whatsapp: string | null;
   keywords: string[];
-  /** Free trial: slots whose keyword was already replaced, e.g. {"0":1} */
-  keyword_swaps?: Record<string, number> | null;
   exclude_words: string[];
   sources: string[];
   max_value_lakh: number | null;
@@ -184,6 +182,8 @@ export interface Features {
   ends_at?: string;
   client_limit?: number;
   keyword_limit?: number;
+  /** Free trial only: one-keyword swaps still available (null/undefined on paid plans) */
+  keyword_changes_left?: number | null;
   summary?: boolean;
   score?: boolean;
   corrigendum?: boolean;

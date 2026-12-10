@@ -20,7 +20,7 @@
 1. **No `/api/gem/*` REST API**: `backend/src/routes/tenders.ts` only exposes app-specific `/api/tenders/feed`, `/api/tenders/match-now`, and `/api/tenders/:id/details`.
 2. **Missing Field-Level Provenance**: `pdfPipeline.ts` extracts `est_value_rs`, `emd_rs`, `turnover_req_lakh`, `experience_req_years`, `mse_exemption`, `startup_exemption`, `mse_preference`, and `documents`, but does not attach standardized `{ value, status, source_document, source_url, page_number, original_text, extraction_method, confidence }` metadata.
 3. **Pipeline State Tracking**: `public.tenders.extraction_status` only tracks `pending | parsed | failed` instead of full lifecycle states (`DISCOVERED -> DOWNLOADING -> DOWNLOADED -> PARSING -> VALIDATING -> COMPLETED`, plus `DOWNLOAD_FAILED | PARSE_FAILED | VALIDATION_FAILED | NEEDS_MANUAL_REVIEW`).
-4. **Zero-Cost Independence**: All data comes from `gem_up_etender_scraper` (public `bidplus.gem.gov.in` pages & PDFs) + deterministic regex/table parsing, with optional Gemini enrichment only when `GEMINI_API_KEY` is configured.
+4. **Zero-Cost Independence**: All data comes from `gem_up_etender_scraper` (public `bidplus.gem.gov.in` pages & PDFs) + deterministic regex/table parsing, with optional OpenAI enrichment only when `OPENAI_API_KEY` is configured.
 
 ---
 

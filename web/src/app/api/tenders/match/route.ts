@@ -154,22 +154,6 @@ interface ProfileMatchInput {
   productsText: string;
 }
 
-/** Keyword is relevant only if the whole phrase, or EVERY significant word of it, is in the text. */
-function kwMatchesText(keyword: string, text: string): boolean {
-  const kl = keyword.toLowerCase().trim();
-  if (!kl) return false;
-  const hay = text.toLowerCase();
-  if (hay.includes(kl)) return true;
-  const stop = new Set(['and', 'for', 'the', 'with', 'of', 'in', 'on', 'to', 'a', 'an', 'or']);
-  const stem = (w: string) =>
-    w.length > 4 && w.endsWith('ies') ? w.slice(0, -3) + 'y'
-    : w.length > 4 && w.endsWith('es') ? w.slice(0, -2)
-    : w.length > 3 && w.endsWith('s') ? w.slice(0, -1)
-    : w;
-  const tokens = kl.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2 && !stop.has(w)).map(stem);
-  return tokens.length > 0 && tokens.every((t) => hay.includes(t));
-}
-
 function matchTenders(tenders: RawTenderJson[], p: ProfileMatchInput) {
   const matches = [];
   const catTokens = p.productsText
@@ -180,11 +164,10 @@ function matchTenders(tenders: RawTenderJson[], p: ProfileMatchInput) {
 
   for (const t of tenders) {
     if (!p.sources.includes(t.source)) continue;
-    // keywords_hit only says which search term fetched the row, so it is NOT used for relevance
-    const hay = [t.title, t.department, t.organisation].filter(Boolean).join(' ').toLowerCase();
+    const hay = [t.title, t.department, t.organisation, ...(t.keywords_hit ?? [])].filter(Boolean).join(' ').toLowerCase();
     if (p.excludeWords.some((w) => hay.includes(w))) continue;
 
-    const matched = p.keywords.length ? p.keywords.filter((k) => kwMatchesText(k, hay)) : t.keywords_hit ?? [];
+    const matched = p.keywords.length ? p.keywords.filter((k) => hay.includes(k)) : t.keywords_hit ?? [];
     if (p.keywords.length && !matched.length) continue;
     if (p.maxValueLakh != null && t.est_value != null && t.est_value > p.maxValueLakh * 1e5) continue;
 

@@ -19,6 +19,7 @@ create table if not exists public.profiles (
   firm_phone text,
   firm_city text,
   firm_gstin text,
+  trial_keyword_changes_used integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -92,7 +93,6 @@ create table if not exists public.businesses (
   products text,
   certifications text[] not null default '{}',
   past_orders jsonb not null default '[]'::jsonb,
-  keyword_swaps jsonb not null default '{}'::jsonb,
   bank_name text,
   ifsc text,
   preferred_states text[] not null default '{}',

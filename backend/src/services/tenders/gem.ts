@@ -1,5 +1,4 @@
 import type { DbClient } from '../../db/pool.js';
-import { keywordMatchesText } from './keywordMatch.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const firstStr = (v: unknown) => {
@@ -69,8 +68,6 @@ export async function fetchAndStoreGemTenders(db: DbClient, keywords: string[], 
       const ministry = firstStr(d.ba_official_details_minName);
       const department = firstStr(d.ba_official_details_deptName);
       const organisation = firstStr(d.ba_official_details_orgName);
-      // GeM full-text search also hits random words inside the bid; keep only tenders whose title really matches
-      if (!keywordMatchesText(kw, title)) continue;
       const quantity = firstStr(d.b_total_quantity);
       const endDate = gemDateToIso(firstStr(d.final_end_date_sort));
       const startDate = gemDateToIso(firstStr(d.final_start_date_sort));

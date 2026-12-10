@@ -19,7 +19,8 @@ async function fetchGemPdfBuffer(bidId: string): Promise<ArrayBuffer | null> {
 async function parsePdfWithOpenAI(buf: ArrayBuffer) {
   const key = process.env.OPENAI_API_KEY;
   if (!key || buf.byteLength > 8 * 1024 * 1024) return null;
-  const model = process.env.OPENAI_PDF_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  const model = process.env.OPENAI_PDF_MODEL || process.env.OPENAI_MODEL || 'gpt-4o';
+  const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
   const b64 = Buffer.from(buf).toString('base64');
   const prompt = [
     'Extract exact factual values from this Indian GeM Tender Bid PDF and return ONLY JSON.',
@@ -31,7 +32,7 @@ async function parsePdfWithOpenAI(buf: ArrayBuffer) {
     '"summary_hi":"📋 GeM पोर्टल — आधिकारिक बिड सारांश\\n• ... (5-7 detailed Hindi bullet points covering Item/BOQ, Quantity, Department, Experience, MSE/Startup Relaxation, MSE Preference, Closing Date, and Required Documents without guessing missing values)"}',
   ].join('\n');
 
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+  const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
     body: JSON.stringify({
@@ -46,7 +47,7 @@ async function parsePdfWithOpenAI(buf: ArrayBuffer) {
         },
       ],
       response_format: { type: 'json_object' },
-      max_completion_tokens: 1600,
+      max_completion_tokens: 1200,
     }),
   });
   if (!res.ok) return null;

@@ -48,3 +48,11 @@ tender_scraper/latest_tenders.json
 # Mobile native prebuild & APK outputs
 *.apk
 /mobile/android/
+
+# Automation runtime state
+backend/.import-state.json
+backend/.pdfqueue-state.json
+backend/.automation-state.json
+backend/.automation.lock
+backend/logs/
+gem_up_etender_scraper/backfill_state.json

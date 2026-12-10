@@ -51,17 +51,18 @@ export async function runWithJobLock(
 }
 
 export function startScheduler(db: DbClient, instanceId = `backend-${process.pid}`) {
-  // GeM tender listings: once a day at GEM_DAILY_FETCH_TIME (India time), then the new tenders' PDFs are read.
-  // The hourly run is only a catch-up (server was down at that time); runDailyGemFetch skips if today is done.
+  // GeM tender listings: ONE scrape a day at GEM_DAILY_FETCH_TIME (India time), capped at GEM_FETCH_WINDOW_MINUTES,
+  // then the new tenders' PDFs are read. The 5-minute tick below only matters inside that window (server restarted
+  // at 06:10, say); runDailyGemFetch skips if today already had an attempt, and never retries a failed one.
   const [fetchHour, fetchMinute] = env.GEM_DAILY_FETCH_TIME.split(':').map(Number);
   const daily = async () => {
     const { runDailyGemFetch } = await import('../services/tenders/dailyFetch.js');
     await runDailyGemFetch(db, { instanceId }).catch((e) => console.warn(`[cron] daily GeM fetch: ${(e as Error).message}`));
   };
   cron.schedule(`${fetchMinute} ${fetchHour} * * *`, daily, { timezone: 'Asia/Kolkata' });
-  cron.schedule('20 * * * *', async () => {
-    const { isPastDailyTime } = await import('../services/tenders/dailyFetch.js');
-    if (isPastDailyTime()) await daily();
+  cron.schedule('*/5 * * * *', async () => {
+    const { isWithinFetchWindow } = await import('../services/tenders/dailyFetch.js');
+    if (isWithinFetchWindow()) await daily();
   }, { timezone: 'Asia/Kolkata' });
 
   // Tender closing reminder every 6 hours (for tenders closing within 48h)

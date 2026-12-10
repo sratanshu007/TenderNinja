@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../src/config/env.js';
+import { READER_PYTHON } from './helpers/readerPython.js';
 import type { DbClient } from '../src/db/pool.js';
 
 env.DISABLE_REMOTE_GEM_FETCH = 'false';
@@ -24,7 +25,7 @@ const READER_DIR = path.resolve(__dirname, '../../gem_bid_reader');
 function samplePdf(kind: 'table' | 'text'): Buffer {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'tn-test-'));
   const file = path.join(dir, `${kind}.pdf`);
-  execFileSync('python3', ['-c', `from tests.make_samples import ${kind}_pdf; ${kind}_pdf(${JSON.stringify(file)})`], {
+  execFileSync(READER_PYTHON, ['-c', `from tests.make_samples import ${kind}_pdf; ${kind}_pdf(${JSON.stringify(file)})`], {
     cwd: READER_DIR,
     env: { ...process.env, PYTHONPATH: READER_DIR },
   });
@@ -54,7 +55,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('bid document reading (gem_bid_reader)', () => {
   it('runs the python reader on a PDF file', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'tn-test-'));
-    execFileSync('python3', ['-c', `from tests.make_samples import table_pdf; table_pdf(${JSON.stringify(path.join(dir, 'b.pdf'))})`], {
+    execFileSync(READER_PYTHON, ['-c', `from tests.make_samples import table_pdf; table_pdf(${JSON.stringify(path.join(dir, 'b.pdf'))})`], {
       cwd: READER_DIR,
       env: { ...process.env, PYTHONPATH: READER_DIR },
     });
@@ -119,7 +120,7 @@ describe('bid document reading (gem_bid_reader)', () => {
   it('summary never invents values', () => {
     expect(buildFactSummary('Item', {}).en).toBeNull();
     const s = buildFactSummary('Laptop', { emd_required: false, experience_years: 2 });
-    expect(s.en).toMatch(/No EMD|EMD: Not required/);
+    expect(s.en).toContain('EMD: Not required');
     expect(s.en).not.toContain('turnover');
   });
 });
@@ -134,7 +135,7 @@ describe('details endpoint logic', () => {
   };
   const parsed: ParsedPdfDetails = {
     content_hash: 'h', source_pdf_url: 'https://bidplus.gem.gov.in/showbidDocument/10231506', from_parent_bid: false,
-    extraction_method: 'regex', gemini_configured: false, gemini_error: null, est_value: 4800000, emd: 96000, emd_required: true,
+    extraction_method: 'regex', llm_configured: false, llm_error: null, est_value: 4800000, emd: 96000, emd_required: true,
     turnover_req_lakh: 25, experience_req_years: 3, mse_exemption: true, startup_exemption: false, mse_preference: true,
     past_performance_pct: 30, bid_offer_validity_days: 120, ra_qualification_rule: null, documents: ['Experience Criteria'],
     summary_hi: 'hi', summary_en: 'en',
@@ -311,10 +312,7 @@ describe('GET /api/tenders/:id/details over HTTP', () => {
     const { signAccessToken } = await import('../src/middleware/auth.js');
     const bizId = '53b5097e-42dc-4405-9a35-d9f0159d340a';
     const { db } = fakeDb([
-      {
-        match: /select keywords, keyword_swaps from public\.businesses/i,
-        rows: [{ keywords: ['Security Manpower Service (Version 2.0)'], keyword_swaps: {} }],
-      },
+      { match: /select keywords from public\.businesses where id/i, rows: [{ keywords: ['Security Manpower Service (Version 2.0)'] }] },
       {
         match: /update public\.businesses/i,
         rows: [{ id: bizId, name: 'Test Firm', turnover_lakh: 300, experience_years: 2, max_value_lakh: 50 }],
@@ -339,53 +337,5 @@ describe('GET /api/tenders/:id/details over HTTP', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().item.id).toBe(bizId);
     await app.close();
-  });
-
-  it('uses OpenAI gpt-4o-mini first for PDF extraction when OPENAI_API_KEY is set', async () => {
-    const { extractTenderPdfWithGemini } = await import('../src/services/ai/gemini.js');
-    const prevKey = env.OPENAI_API_KEY;
-    const prevModel = env.OPENAI_MODEL;
-    env.OPENAI_API_KEY = 'sk-test-openai-key';
-    env.OPENAI_MODEL = 'gpt-4o-mini';
-    try {
-      const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
-      vi.stubGlobal('fetch', vi.fn(async (url: unknown, init?: RequestInit) => {
-        calls.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
-        return new Response(
-          JSON.stringify({
-            choices: [
-              {
-                message: {
-                  content: JSON.stringify({
-                    est_value_rs: 500000,
-                    emd_rs: 10000,
-                    turnover_req_lakh: 12,
-                    experience_req_years: 2,
-                    mse_exemption: true,
-                    startup_exemption: false,
-                    mse_preference: true,
-                    documents: ['PAN Card', 'GST Certificate'],
-                    summary_hi: '• टेस्ट सारांश',
-                    summary_en: '• Test summary',
-                  }),
-                },
-              },
-            ],
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }));
-
-      const out = await extractTenderPdfWithGemini('Laptop Bid', 'sample', Buffer.from('%PDF-test').toString('base64'));
-      expect(calls).toHaveLength(1);
-      expect(calls[0].url).toBe('https://api.openai.com/v1/chat/completions');
-      expect(calls[0].body.model).toBe('gpt-4o-mini');
-      expect(out.est_value_rs).toBe(500000);
-      expect(out.emd_rs).toBe(10000);
-      expect(out.mse_exemption).toBe(true);
-    } finally {
-      env.OPENAI_API_KEY = prevKey;
-      env.OPENAI_MODEL = prevModel;
-    }
   });
 });

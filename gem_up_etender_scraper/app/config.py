@@ -21,7 +21,9 @@ class Settings(BaseSettings):
     api_key: str = ""
     block_cooldown_hours: int = 6
     search_max_retries: int = 1
+    max_run_seconds: int = 1800  # hard time budget for one GeM run (default 30 min)
     gem_incremental: bool = False
+    gem_use_api: bool = True  # call /all-bids-data from inside the page; click-through is only the fallback
     cors_origins: str = ""
     bind_host: str = "127.0.0.1"
     browser_channel: str = ""  # "chrome" = use installed Google Chrome

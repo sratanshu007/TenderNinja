@@ -12,7 +12,7 @@ export interface AttributedField<T = unknown> {
   source_url: string | null;
   page_number: number | null;
   original_text: string | null;
-  extraction_method: 'portal_listing' | 'regex' | 'gemini' | 'parent_bid_fallback';
+  extraction_method: 'portal_listing' | 'regex' | 'llm' | 'parent_bid_fallback';
   confidence: 'high' | 'medium' | 'low';
 }
 

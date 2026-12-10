@@ -2,11 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { DbClient } from '../db/pool.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
-import type { geminiJson } from '../services/ai/gemini.js';
+import type { llmJson } from '../services/ai/openai.js';
 import { generateSupportReply, WELCOME_MESSAGE } from '../services/support/aiSupportService.js';
 
 export interface SupportRouteDeps {
-  geminiRunner?: typeof geminiJson;
+  llmRunner?: typeof llmJson;
 }
 
 const createConvSchema = z.object({
@@ -160,7 +160,7 @@ export function registerSupportRoutes(app: FastifyInstance, db: DbClient, deps: 
         userId: req.authUser!.id,
         message: parsed.data.message,
         history: histRes.rows.reverse(),
-        geminiRunner: deps.geminiRunner,
+        llmRunner: deps.llmRunner,
       });
 
       const aiMsgRes = await db.query(

@@ -4,7 +4,12 @@ import { env, getEnvPlans, type EnvPlan } from '../config/env.js';
 import type { DbClient } from '../db/pool.js';
 import { requireAuth } from '../middleware/auth.js';
 import { razorpayRequest, verifyRazorpaySignature } from '../services/billing/razorpay.js';
-import { applyTrialKeywordRules, type TrialSwaps } from '../services/tenders/trialKeywords.js';
+import {
+  consumeTrialKeywordChange,
+  evaluateKeywordChange,
+  getKeywordPolicy,
+  normalizeKeywords,
+} from '../services/billing/keywordPolicy.js';
 
 const businessInputSchema = z.object({
   name: z.string().min(1).max(160),
@@ -44,16 +49,6 @@ const serviceRequestSchema = z.object({
 });
 
 export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
-  /** True when the user's latest subscription is the free trial (keyword rules apply only then). */
-  async function isTrialUser(userId: string): Promise<boolean> {
-    const r = await db.query<{ tier: string }>(
-      `select tier from public.subscriptions where profile_id = $1 order by current_period_end desc limit 1`,
-      [userId],
-    );
-    const tier = r.rows[0]?.tier;
-    return !tier || tier === 'trial';
-  }
-
   app.get('/api/app-settings', async (_req, reply) => {
     const res = await db.query<{ key: string; value: unknown }>(
       `select key, value from public.app_settings`,
@@ -81,12 +76,25 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
       return reply.code(400).send({ error: 'Invalid business payload' });
     }
     const d = parsed.data;
-    let keywordsToSave = d.keywords;
-    if (await isTrialUser(req.authUser!.id)) {
-      const rule = applyTrialKeywordRules([], {}, d.keywords);
-      if (!rule.ok) return reply.code(403).send({ error: rule.error, code: rule.code });
-      keywordsToSave = rule.keywords;
+    d.keywords = normalizeKeywords(d.keywords);
+
+    // Keyword plan rules. On the free trial, deleting a business and creating a new one must not
+    // hand out a fresh set of keywords, so the new keywords are compared with the user's latest one.
+    const policy = await getKeywordPolicy(db, req.authUser!.id);
+    let previousKeywords: string[] = [];
+    if (policy.isTrial) {
+      const prev = await db.query<{ keywords: string[] | null }>(
+        `select keywords from public.businesses where owner_id = $1 order by created_at desc limit 1`,
+        [req.authUser!.id],
+      );
+      previousKeywords = prev.rows[0]?.keywords ?? [];
     }
+    const verdict = evaluateKeywordChange({ policy, current: previousKeywords, next: d.keywords });
+    if (!verdict.ok) return reply.code(verdict.status).send({ error: verdict.error });
+    if (verdict.consumesChange && !(await consumeTrialKeywordChange(db, req.authUser!.id))) {
+      return reply.code(403).send({ error: 'Free trial keywords are locked: you have already used your one keyword change.' });
+    }
+
     const res = await db.query(
       `insert into public.businesses
          (owner_id, user_id, name, keywords, exclude_words, sources,
@@ -100,7 +108,7 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
       [
         req.authUser!.id,
         d.name,
-        keywordsToSave,
+        d.keywords,
         d.exclude_words,
         d.sources,
         d.max_value_lakh ?? null,
@@ -131,19 +139,22 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
       return reply.code(400).send({ error: 'Invalid business update', details: parsed.error.flatten().fieldErrors });
     }
     const d = parsed.data;
-    let keywordsToSave: string[] | null = d.keywords ?? null;
-    let swapsToSave: TrialSwaps | null = null;
-    if (d.keywords !== undefined && (await isTrialUser(req.authUser!.id))) {
-      const cur = await db.query<{ keywords: string[] | null; keyword_swaps: TrialSwaps | null }>(
-        `select keywords, keyword_swaps from public.businesses where id = $1 and (owner_id = $2 or user_id = $2)`,
+
+    if (d.keywords !== undefined) {
+      const cur = await db.query<{ keywords: string[] | null }>(
+        `select keywords from public.businesses where id = $1 and (owner_id = $2 or user_id = $2)`,
         [id, req.authUser!.id],
       );
       if (!cur.rows[0]) return reply.code(404).send({ error: 'Business not found' });
-      const rule = applyTrialKeywordRules(cur.rows[0].keywords, cur.rows[0].keyword_swaps, d.keywords);
-      if (!rule.ok) return reply.code(403).send({ error: rule.error, code: rule.code });
-      keywordsToSave = rule.keywords;
-      swapsToSave = rule.swaps;
+      d.keywords = normalizeKeywords(d.keywords);
+      const policy = await getKeywordPolicy(db, req.authUser!.id);
+      const verdict = evaluateKeywordChange({ policy, current: cur.rows[0].keywords ?? [], next: d.keywords });
+      if (!verdict.ok) return reply.code(verdict.status).send({ error: verdict.error });
+      if (verdict.consumesChange && !(await consumeTrialKeywordChange(db, req.authUser!.id))) {
+        return reply.code(403).send({ error: 'Free trial keywords are locked: you have already used your one keyword change.' });
+      }
     }
+
     const res = await db.query(
       `update public.businesses
        set name = coalesce($3, name),
@@ -172,15 +183,14 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
            msme_category = coalesce($26, msme_category),
            dpiit_number = coalesce($27, dpiit_number),
            certifications = coalesce($28, certifications),
-           past_orders = coalesce($29::jsonb, past_orders),
-           keyword_swaps = coalesce($30::jsonb, keyword_swaps)
+           past_orders = coalesce($29::jsonb, past_orders)
        where id = $1 and (owner_id = $2 or user_id = $2)
        returning *`,
       [
         id,
         req.authUser!.id,
         d.name ?? null,
-        keywordsToSave,
+        d.keywords ?? null,
         d.exclude_words ?? null,
         d.sources ?? null,
         d.max_value_lakh ?? null,
@@ -206,7 +216,6 @@ export function registerAppDataRoutes(app: FastifyInstance, db: DbClient) {
         d.dpiit_number ?? null,
         d.certifications ?? null,
         d.past_orders !== undefined ? JSON.stringify(d.past_orders) : null,
-        swapsToSave ? JSON.stringify(swapsToSave) : null,
       ],
     );
     if (!res.rows[0]) return reply.code(404).send({ error: 'Business not found' });

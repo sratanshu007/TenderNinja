@@ -16,11 +16,22 @@ GET /api/tenders/:id/details  -> mobile "Conditions" card
 
 ## Once-a-day rule and PDF cache
 
-- **GeM listings: once per India day**, at `GEM_DAILY_FETCH_TIME` (default 06:00). Every path that used to
-  call GeM — the cron, "match now" in the app, the admin "fetch" button, dev-match — goes through
-  `services/tenders/dailyFetch.ts`, which checks `run_logs` and skips if today's fetch already succeeded.
-  A failed attempt may retry after 2 hours (max 3 a day). Admin can fetch again on purpose with
-  `POST /api/tenders/sources/GEM/fetch?force=1`. An hourly catch-up runs the fetch if the server was down at 06:00.
+- **The scraper runs ONLY on your own computer (Indian IP), when YOU start it.** GeM blocks foreign IPs, so the
+  deployed backend never scrapes (keep `DISABLE_REMOTE_GEM_FETCH=true` in its `.env`; Render turns it off by itself).
+  On your laptop, from `backend/`:
+
+  ```
+  npm run scrape                 # keywords of all active businesses -> GeM -> database -> match -> read new PDFs
+  npm run scrape -- --visible    # same, with a visible Chrome (use this for the first check)
+  npm run scrape -- --pages=2 --keywords=10 --limit=25
+  npm run scrape -- --enrich-only   # no GeM listing scrape, only re-match + read PDFs already stored
+  ```
+  It needs no running scraper service (it starts the scraper itself) and uses `backend/.env` for the database.
+- **Rules that protect you from a GeM block:** one scrape per India day; if today's try failed or was blocked it is
+  NOT repeated (`--force` overrides on purpose); and the scraper stops itself after `GEM_FETCH_WINDOW_MINUTES`
+  (default 30), keeps what it collected and notes "Time budget reached".
+- *Optional, server-style automation* (06:00-06:30 IST window, `ENABLE_CRON=true`, `DISABLE_REMOTE_GEM_FETCH=false`)
+  still exists in `services/tenders/dailyFetch.ts` for a machine that is always on in India. Not used on the laptop.
 - **Right after the daily fetch** the new open tenders' bid PDFs are read (`ENRICH_BATCH`, default 100).
 - **Each bid PDF is downloaded from GeM once.** It is kept in the private Supabase Storage bucket
   `tender-pdfs` (or `PDF_CACHE_DIR` on disk if Supabase is not configured). Opening the PDF in the app,
@@ -29,8 +40,17 @@ GET /api/tenders/:id/details  -> mobile "Conditions" card
 - New businesses added after the day's fetch get their keywords included in the next day's fetch.
 - The scraper's own scheduler is off (`SCHEDULE_ENABLED=false`): the backend starts it once a day.
 
-Gemini is optional. Without `GEMINI_API_KEY` the reader's values and a fact-only summary are used.
-With it, Gemini only fills values the reader could not find and writes the summary.
+The AI is optional (OpenAI). Without `OPENAI_API_KEY` the reader's values and a fact-only summary are used.
+With it, OpenAI only fills values the reader could not find and writes the summary. Models: `OPENAI_MODEL` (chat/summary,
+default `gpt-4o-mini`) and `OPENAI_PDF_MODEL` (reads the PDF itself, default `gpt-4o`).
+
+## Keywords per plan
+
+Free trial: **3 keywords**, and the user may swap **one** keyword **one time** (then locked until a paid plan).
+Paid plans follow `PLAN_*` (Starter 5, Pro 15, Consultant 25). The rule is enforced in the backend
+(`services/billing/keywordPolicy.ts`, used by `POST/PATCH /api/businesses`); `/api/auth/me` returns
+`keyword_limit` and `keyword_changes_left`. Run `supabase/migrations_trial_keyword_lock.sql` once
+(the backend also adds the column by itself if it is missing).
 
 ## 1. One-time setup (laptop / server)
 
@@ -94,9 +114,9 @@ forwards the `Authorization` header.
 - GeM may refuse cloud-server IPs. If PDFs fail with HTTP 403 / not a PDF, run the backend's document
   reading from an Indian office/home connection, or install Playwright in `gem_bid_reader` so it can
   retry with a browser session.
-- Scanned (image-only) bid PDFs need OCR: the reader reports them; Gemini (if configured) can read them.
+- Scanned (image-only) bid PDFs need OCR: the reader reports them; OpenAI (if configured) can read them.
 - `GET /api/tenders/:id/details?force=1` reads a document again and replaces stored values.
-- Failed readings are retried by the next daily run, up to 3 times (`enrich_attempts`).
+- Failed PDF readings are retried by the next daily run, up to 3 times (`enrich_attempts`).
 
 ## Tests
 

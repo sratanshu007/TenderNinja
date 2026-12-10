@@ -25,11 +25,9 @@ const envSchema = z.object({
   OTP_SECRET: z.string().min(8).default('dev-otp-hmac-secret-change-in-prod'),
 
   OPENAI_API_KEY: z.string().default(''),
+  OPENAI_BASE_URL: z.string().default('https://api.openai.com/v1'),
   OPENAI_MODEL: z.string().default('gpt-4o-mini'),
-  GEMINI_API_KEY: z.string().default(''),
-  GEMINI_MODEL: z.string().default('gemini-3.8-flash'),
-  GEMINI_PDF_MODEL: z.string().default('gemini-3.8-flash'),
-  GEMINI_MATCH_MODEL: z.string().default('gemini-3.8-flash'),
+  OPENAI_PDF_MODEL: z.string().default('gpt-4o'),
 
   FCM_PROJECT_ID: z.string().default(''),
   FCM_CLIENT_EMAIL: z.string().default(''),
@@ -65,14 +63,12 @@ const envSchema = z.object({
   PDF_CACHE_DIR: z.string().default(''),
   // GeM tender listings are fetched once a day at this India time (HH:MM)
   GEM_DAILY_FETCH_TIME: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).default('06:00'),
+  // The scraper may touch GeM only inside this window after GEM_DAILY_FETCH_TIME, and stops by itself when it ends
+  GEM_FETCH_WINDOW_MINUTES: z.coerce.number().int().min(5).max(180).default(30),
 });
 
 export type Env = z.infer<typeof envSchema>;
 export const env: Env = envSchema.parse(process.env);
-
-export function hasAiKey(): boolean {
-  return Boolean(env.OPENAI_API_KEY.trim() || env.GEMINI_API_KEY.trim());
-}
 
 /** True when this host (e.g. Render US IP without proxy/remote reader) must not call GeM directly. */
 export function isRemoteGemFetchDisabled(): boolean {

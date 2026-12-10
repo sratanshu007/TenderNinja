@@ -1,6 +1,6 @@
-import { env, hasAiKey } from '../../config/env.js';
+import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/pool.js';
-import { geminiJson } from '../ai/gemini.js';
+import { llmConfigured, llmJson } from '../ai/openai.js';
 
 export type SupportLang = 'hi' | 'hinglish' | 'en';
 export type TicketCategory =
@@ -245,7 +245,7 @@ async function runAutomatedDiagnostics(
             `from_parent_bid=${Boolean(meta.from_parent_bid)}, parent_bid=${meta.parent_bid_number ?? 'none'}, ` +
             `exp_years=${t.experience_req_years ?? 'not_specified'}, mse_exemption=${t.mse_exemption ?? 'not_specified'}, ` +
             `est_value=${t.est_value ?? 'not_specified'}, emd=${t.emd ?? 'not_specified'}` +
-            (meta.gemini_error ? `, note=${sanitizeTextForUser(String(meta.gemini_error))}` : ''),
+            (meta.llm_error ? `, note=${sanitizeTextForUser(String(meta.llm_error))}` : ''),
         );
       }
     } catch {
@@ -318,7 +318,7 @@ export async function generateSupportReply(
     userId: string;
     message: string;
     history?: Array<{ sender_type: string; message: string }>;
-    geminiRunner?: typeof geminiJson;
+    llmRunner?: typeof llmJson;
   },
 ): Promise<AiSupportOutput> {
   const userText = (opts.message || '').trim().slice(0, 2000);
@@ -372,8 +372,8 @@ export async function generateSupportReply(
     recent_history: (opts.history ?? []).slice(-6).map((h) => ({ role: h.sender_type, text: h.message.slice(0, 400) })),
   };
 
-  const runner = opts.geminiRunner ?? geminiJson;
-  if (hasAiKey() || opts.geminiRunner) {
+  const runner = opts.llmRunner ?? llmJson;
+  if (llmConfigured() || opts.llmRunner) {
     try {
       const aiRes = await Promise.race([
         runner<{
@@ -382,8 +382,8 @@ export async function generateSupportReply(
           should_offer_ticket?: boolean;
           needs_human_escalation?: boolean;
           suggested_subject?: string;
-        }>(systemPrompt, promptContext, { maxTokens: 900, model: env.GEMINI_MODEL }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini timeout')), 15_000)),
+        }>(systemPrompt, promptContext, { maxTokens: 900, model: env.OPENAI_MODEL }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('AI timeout')), 15_000)),
       ]);
 
       const replyText = sanitizeTextForUser(String(aiRes?.reply || '').trim());
@@ -408,7 +408,7 @@ export async function generateSupportReply(
     }
   }
 
-  // Deterministic FAQ + diagnostic fallback when Gemini is unavailable/timed out
+  // Deterministic FAQ + diagnostic fallback when the AI is unavailable/timed out
   const topKb = kbArticles[0];
   const kbText = language === 'en' ? topKb.content_en : topKb.content_hi;
   const fallbackNotice =

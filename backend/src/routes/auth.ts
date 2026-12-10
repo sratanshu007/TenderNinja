@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import type { DbClient } from '../db/pool.js';
+import { getKeywordPolicy } from '../services/billing/keywordPolicy.js';
 import {
   generateRefreshToken,
   hashToken,
@@ -417,11 +418,14 @@ export function registerAuthRoutes(app: FastifyInstance, db: DbClient) {
         new Date(sub.current_period_end).getTime() > Date.now(),
     );
     const tier = sub?.tier || 'trial';
+    const keywordPolicy = await getKeywordPolicy(db, req.authUser!.id);
     const features = {
       active: isCurrent,
       tier,
       status: sub?.status || 'expired',
-      keyword_limit: tier === 'pro' || tier === 'enterprise' ? 25 : tier === 'basic' ? 10 : 3,
+      keyword_limit: keywordPolicy.limit,
+      // Free trial: how many one-keyword swaps are left (null = unlimited on paid plans)
+      keyword_changes_left: keywordPolicy.changesLeft,
       client_limit: sub?.client_limit ?? (user.role === 'consultant' ? 10 : 1),
       summary: isCurrent,
       score: isCurrent,

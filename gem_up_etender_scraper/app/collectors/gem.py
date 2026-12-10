@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import time
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
@@ -13,7 +14,9 @@ log = logging.getLogger(__name__)
 
 BID_NO_RE = re.compile(r"GEM/\d{4}/[BR]/\d+", re.IGNORECASE)
 BLOCK_TITLE_PATTERNS = ("access denied", "403 forbidden", "too many requests", "attention required", "just a moment")
-SEARCH_INPUT_SELECTORS = "#searchBid, input[name='searchBid'], input[placeholder*='Search' i]"
+SEARCH_INPUT_SELECTORS = (
+    "#searchBid, input[name='searchBid'], input[placeholder*='Keyword' i], input[placeholder*='Search' i]"
+)
 NEXT_SELECTORS = (
     "#light-pagination a.next, a.page-link.next, li.next:not(.disabled) a, "
     'a[rel="next"], a:has-text("Next"), button:has-text("Next")'
@@ -24,6 +27,19 @@ CARD_RE = re.compile(
     r"(%s)\s*:\s*(.*?)(?=(?:%s)\s*:|$)" % ("|".join(map(re.escape, CARD_LABELS)), "|".join(map(re.escape, CARD_LABELS))),
     re.IGNORECASE | re.S,
 )
+
+
+# Runs inside the already-loaded GeM page, so cookies, TLS fingerprint and headers are the browser's own.
+API_FETCH_JS = """async ({payload, csrfName, csrfValue}) => {
+  const body = new URLSearchParams({payload: JSON.stringify(payload), [csrfName]: csrfValue || ''});
+  const r = await fetch('/all-bids-data', {
+    method: 'POST', body, credentials: 'same-origin',
+    headers: {'X-Requested-With': 'XMLHttpRequest'},
+  });
+  return {status: r.status, text: await r.text()};
+}"""
+CSRF_FIELD = "csrf_bd_gem_nk"
+CSRF_COOKIE = "csrf_gem_cookie"
 
 
 class BlockedError(RuntimeError):
@@ -74,12 +90,6 @@ def normalize_gem_doc(doc: dict) -> dict | None:
     out = {f"gem_{k}": v for k, v in flat.items()}
     out["tender_id"] = bid_no
     out["title"] = pick("category_name", "items", "item_name", "b_category", exclude=("id",))
-    boq_title = pick("bbt_title")
-    full_cats = pick("bd_category_name")
-    desc_parts = [str(p).strip() for p in (boq_title, full_cats) if p and str(p).strip() and str(p).strip() != str(out.get("title") or "").strip()]
-    if desc_parts:
-        out["description"] = " — ".join(dict.fromkeys(desc_parts))[:2000]
-    out["category"] = pick("b_category_name", "category_name", "b_cat_id")
     out["ministry"] = pick("minname", "ministry")
     out["department"] = pick("deptname", "department")
     qty = pick("total_quantity", "quantity")
@@ -158,17 +168,22 @@ class GeMCollector:
                 continue
         return None
 
-    def collect(self, keywords=None, max_pages=10, known_ids=None, newest_first=False, on_page=None):
+    def collect(self, keywords=None, max_pages=10, known_ids=None, newest_first=False, on_page=None, max_seconds=None):
         captured: list[dict] = []
         self.run_errors = []
-        state = {"blocked": None, "capture": not keywords, "json_hits": 0}
+        self.timed_out = False
+        self._deadline = time.monotonic() + float(settings.max_run_seconds if max_seconds is None else max_seconds)
+        state = {"blocked": None, "capture": not keywords, "json_hits": 0, "api_busy": False}
         seen_known = set(known_ids or ())
         incremental_active = bool(settings.gem_incremental and newest_first)
         gem_host = urlparse(settings.gem_base_url).hostname or "bidplus.gem.gov.in"
 
         with sync_playwright() as p:
             browser = p.chromium.launch_persistent_context(
-                settings.browser_profile_dir + "/gem", headless=self.headless, **browser_context_kwargs()
+                settings.browser_profile_dir + "/gem", headless=self.headless,
+                args=["--disable-blink-features=AutomationControlled"],
+                ignore_default_args=["--enable-automation"],
+                **browser_context_kwargs(),
             )
             page = browser.new_page()
 
@@ -184,7 +199,7 @@ class GeMCollector:
                     if response.status != 200 or "all-bids-data" not in response.url:
                         return
                     state["json_hits"] += 1
-                    if not state["capture"]:
+                    if not state["capture"] or state["api_busy"]:
                         return
                     for doc in find_record_list(response.json()):
                         rec = normalize_gem_doc(doc)
@@ -204,13 +219,17 @@ class GeMCollector:
                 browser.close()
                 raise BlockedError(reason, partial_records=self._dedupe(captured))
 
+            ui_ready = True
             try:
                 page.wait_for_selector(SEARCH_INPUT_SELECTORS, timeout=30000)
             except Exception:
+                ui_ready = False
                 if keywords:
                     dump_debug(page, "gem-no-search-box")
-                    browser.close()
-                    raise RuntimeError("GeM search box not found on /all-bids - page layout changed or did not load")
+                    if not settings.gem_use_api:
+                        browser.close()
+                        raise RuntimeError("GeM search box not found on /all-bids - page layout changed or did not load")
+                    log.warning("GeM search box not found; trying the direct all-bids-data call only")
             try:
                 page.wait_for_load_state("networkidle", timeout=20000)
             except Exception:
@@ -219,6 +238,29 @@ class GeMCollector:
             for kw in (list(keywords) if keywords else [None]):
                 if state["blocked"]:
                     break
+                if self._out_of_time():
+                    break
+                if settings.gem_use_api:
+                    try:
+                        api_records = self._api_search(
+                            page, browser, kw, max_pages, seen_known if incremental_active else None,
+                            newest_first, on_page, state)
+                    except BlockedError as exc:
+                        browser.close()
+                        raise BlockedError(str(exc), partial_records=self._dedupe(captured)) from None
+                    except Exception as exc:
+                        log.warning("Direct GeM API call failed for %r (%s); falling back to the page", kw, exc)
+                        api_records = None
+                    if api_records is not None:
+                        captured.extend(api_records)
+                        log.info("GeM %s: %s records via all-bids-data", kw or "(all)", len(api_records))
+                        polite_delay()
+                        continue
+                    if not ui_ready:
+                        msg = f"GeM search failed for {kw!r}: direct API and search box both unavailable"
+                        log.warning(msg)
+                        self.run_errors.append(msg)
+                        continue
                 if kw:
                     try:
                         def _search():
@@ -240,6 +282,8 @@ class GeMCollector:
                     page.wait_for_timeout(2500)
 
                 for page_no in range(max_pages):
+                    if self._out_of_time():
+                        break
                     reason = self._check_block(page, blocked_reason=state["blocked"])
                     if reason:
                         browser.close()
@@ -281,11 +325,79 @@ class GeMCollector:
 
             browser.close()
 
+        if keywords and not captured and len(self.run_errors) >= len(list(keywords)):
+            raise RuntimeError("; ".join(self.run_errors[:3]))
+        if self.timed_out:
+            self.run_errors.append(f"Time budget reached; stopped early with {len(captured)} records (rest is picked up tomorrow)")
         if not captured and state["json_hits"] == 0:
             self.run_errors.append("GeM never returned all-bids-data; see debug snapshot")
         if state["blocked"]:
             raise BlockedError(state["blocked"], partial_records=self._dedupe(captured))
         return self._dedupe(captured)
+
+    def _out_of_time(self) -> bool:
+        if time.monotonic() >= getattr(self, "_deadline", float("inf")):
+            self.timed_out = True
+            log.warning("GeM run time budget reached - stopping and keeping what was collected")
+            return True
+        return False
+
+    def _api_search(self, page, browser, kw, max_pages, known_ids, newest_first, on_page, state):
+        """Call GeM's own /all-bids-data endpoint from inside the loaded page and page through it.
+
+        Returns the records, or None when the endpoint did not answer usable JSON (caller then
+        falls back to clicking through the page). Raises BlockedError on HTTP 403/429.
+        """
+        csrf = next((c["value"] for c in browser.cookies() if c["name"] == CSRF_COOKIE), "")
+        sort = "Bid-Start-Date-Latest" if newest_first else "Bid-End-Date-Latest"
+        records: list[dict] = []
+        for page_no in range(1, max_pages + 1):
+            if self._out_of_time():
+                break
+            payload = {
+                "page": page_no,
+                "param": {"searchBid": kw or "", "searchType": "fullText"},
+                "filter": {"bidStatusType": "ongoing_bids", "byType": "all", "highBidValue": "",
+                           "byEndDate": {"from": "", "to": ""}, "sort": sort},
+            }
+            state["api_busy"] = True
+            try:
+                res = page.evaluate(API_FETCH_JS, {"payload": payload, "csrfName": CSRF_FIELD, "csrfValue": csrf})
+            finally:
+                state["api_busy"] = False
+            status = res.get("status")
+            if status in (403, 429):
+                raise BlockedError(f"GeM returned HTTP {status} on all-bids-data")
+            if status != 200:
+                return None if page_no == 1 else records
+            try:
+                data = json.loads(res.get("text") or "")
+            except ValueError:
+                return None if page_no == 1 else records
+            inner = (data.get("response") or {}).get("response") if isinstance(data, dict) else None
+            if not isinstance(inner, dict) or "docs" not in inner:
+                return None if page_no == 1 else records
+            docs = inner.get("docs") or []
+            page_records = []
+            for doc in docs:
+                rec = normalize_gem_doc(doc)
+                if rec:
+                    rec["_source"] = "json"
+                    page_records.append(rec)
+            records.extend(page_records)
+            if on_page:
+                on_page(page_no)
+            try:
+                total = int(inner.get("numFound") or 0)
+            except (TypeError, ValueError):
+                total = 0
+            if not docs or (total and int(inner.get("start") or 0) + len(docs) >= total):
+                break
+            if known_ids and page_records and all(r["tender_id"] in known_ids for r in page_records):
+                log.info("Incremental stop on API page %s: all IDs already seen", page_no)
+                break
+            polite_delay()
+        return records
 
     # kept for tests / fixtures
     def _json_records(self, payload):

@@ -10,7 +10,11 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "sync:india": "tsx src/scripts/syncIndia.ts",
-    "cleanup:closed": "tsx src/scripts/cleanupClosed.ts"
+    "scrape": "tsx src/scripts/syncIndia.ts",
+    "cleanup:closed": "tsx src/scripts/cleanupClosed.ts",
+    "import:listing": "tsx src/scripts/importListing.ts",
+    "pdf:queue": "tsx src/scripts/pdfQueue.ts",
+    "automate": "tsx src/scripts/automate.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",

@@ -5,7 +5,8 @@ import path from 'node:path';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../src/config/env.js';
-import { canFetchNow, gemFetchStatusToday, isPastDailyTime, runDailyGemFetch } from '../src/services/tenders/dailyFetch.js';
+import { READER_PYTHON } from './helpers/readerPython.js';
+import { canFetchNow, gemFetchStatusToday, isWithinFetchWindow, runDailyGemFetch } from '../src/services/tenders/dailyFetch.js';
 
 env.DISABLE_REMOTE_GEM_FETCH = 'false';
 import { MemoryPdfStore, emptyKey, pdfKey, setPdfStoreForTest } from '../src/services/tenders/pdfCache.js';
@@ -14,7 +15,7 @@ import { defaultFetchPdfWithFallback, getOrParseTenderDetails } from '../src/ser
 const READER_DIR = path.resolve(__dirname, '../../gem_bid_reader');
 function samplePdf(): Buffer {
   const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'tn-')), 's.pdf');
-  execFileSync('python3', ['-c', `from tests.make_samples import table_pdf; table_pdf(${JSON.stringify(file)})`], {
+  execFileSync(READER_PYTHON, ['-c', `from tests.make_samples import table_pdf; table_pdf(${JSON.stringify(file)})`], {
     cwd: READER_DIR, env: { ...process.env, PYTHONPATH: READER_DIR },
   });
   return readFileSync(file);
@@ -89,23 +90,39 @@ describe('PDF cache: each GeM document downloaded once', () => {
 });
 
 describe('daily gate rules', () => {
-  it('allows one successful fetch per day, limited retries after failures', () => {
-    const now = Date.now();
-    expect(canFetchNow({ okToday: true, failedToday: 0, lastRunAt: new Date() }).allowed).toBe(false);
-    expect(canFetchNow({ okToday: false, failedToday: 0, lastRunAt: null }).allowed).toBe(true);
-    expect(canFetchNow({ okToday: false, failedToday: 1, lastRunAt: new Date(now - 30 * 60000) }, now).reason).toBe('retry_later');
-    expect(canFetchNow({ okToday: false, failedToday: 1, lastRunAt: new Date(now - 3 * 3600000) }, now).allowed).toBe(true);
-    expect(canFetchNow({ okToday: false, failedToday: 3, lastRunAt: new Date(now - 5 * 3600000) }, now).allowed).toBe(false);
+  // 2026-12-03 00:45Z = 06:15 IST (inside the 06:00-06:30 window); 01:15Z = 06:45 IST (outside)
+  const inWindow = Date.parse('2026-12-03T00:45:00Z');
+  const outside = Date.parse('2026-12-03T01:15:00Z');
+  const fresh = { okToday: false, failedToday: 0, lastRunAt: null };
+
+  it('scrapes once per day, only inside the 06:00-06:30 IST window', () => {
+    expect(canFetchNow(fresh, inWindow)).toEqual({ allowed: true, reason: 'due' });
+    expect(canFetchNow(fresh, outside)).toEqual({ allowed: false, reason: 'outside_fetch_window' });
+    expect(canFetchNow(fresh, Date.parse('2026-12-02T23:59:00Z')).allowed).toBe(false); // 05:29 IST
+    expect(canFetchNow({ okToday: true, failedToday: 0, lastRunAt: new Date(inWindow) }, inWindow).reason).toBe('already_fetched_today');
   });
-  it('knows when the India-time fetch hour has passed', () => {
-    expect(isPastDailyTime(new Date('2026-12-03T00:00:00Z'), '06:00')).toBe(false); // 05:30 IST
-    expect(isPastDailyTime(new Date('2026-12-03T00:31:00Z'), '06:00')).toBe(true); // 06:01 IST
+
+  it('never retries a failed attempt the same day, not even inside the window', () => {
+    const failed = { okToday: false, failedToday: 1, lastRunAt: new Date(inWindow - 5 * 60000) };
+    expect(canFetchNow(failed, inWindow)).toEqual({ allowed: false, reason: 'already_attempted_today' });
+  });
+
+  it('window edges: starts at 06:00, ends before 06:30', () => {
+    expect(isWithinFetchWindow(new Date('2026-12-03T00:29:00Z'), '06:00', 30)).toBe(false); // 05:59
+    expect(isWithinFetchWindow(new Date('2026-12-03T00:30:00Z'), '06:00', 30)).toBe(true); // 06:00
+    expect(isWithinFetchWindow(new Date('2026-12-03T00:59:00Z'), '06:00', 30)).toBe(true); // 06:29
+    expect(isWithinFetchWindow(new Date('2026-12-03T01:00:00Z'), '06:00', 30)).toBe(false); // 06:30
   });
 });
 
 // ---- Real Postgres (runs when TEST_DATABASE_URL points to a database with supabase/schema.sql) ----
 const PG_URL = process.env.TEST_DATABASE_URL;
 describe.skipIf(!PG_URL)('with a real database', () => {
+  // these tests are about caching/once-a-day, not the clock: make the fetch window cover the whole day
+  beforeAll(() => {
+    env.GEM_DAILY_FETCH_TIME = '00:00';
+    env.GEM_FETCH_WINDOW_MINUTES = 1440;
+  });
   let pool: pg.Pool;
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: PG_URL });
@@ -154,13 +171,13 @@ describe.skipIf(!PG_URL)('with a real database', () => {
     expect(forced.ran).toBe(true);
   });
 
-  it('a failed fetch is logged and retried only after 2 hours', async () => {
+  it('a failed fetch is logged and NOT retried the same day', async () => {
     await pool.query(`truncate public.run_logs, public.job_locks`);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', { status: 403 })));
     await expect(runDailyGemFetch(pool, { instanceId: 'f1', enrich: false })).rejects.toThrow(/CSRF/);
     const status = await gemFetchStatusToday(pool);
     expect(status).toMatchObject({ okToday: false, failedToday: 1 });
-    expect(await runDailyGemFetch(pool, { instanceId: 'f2' })).toMatchObject({ ran: false, reason: 'retry_later' });
+    expect(await runDailyGemFetch(pool, { instanceId: 'f2' })).toMatchObject({ ran: false, reason: 'already_attempted_today' });
   });
 });
 

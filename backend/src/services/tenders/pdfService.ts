@@ -7,9 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { DbClient } from '../../db/pool.js';
-import { env, hasAiKey, isRemoteGemFetchDisabled } from '../../config/env.js';
+import { env, isRemoteGemFetchDisabled } from '../../config/env.js';
 import type { AuthUser } from '../../middleware/auth.js';
-import { extractTenderPdfWithGemini } from '../ai/gemini.js';
+import { extractTenderPdfWithLLM, llmConfigured } from '../ai/openai.js';
 import { emptyKey, getPdfStore, pdfKey } from './pdfCache.js';
 
 const execFileAsync = promisify(execFile);
@@ -44,9 +44,9 @@ export interface ParsedPdfDetails {
   content_hash?: string;
   source_pdf_url: string;
   from_parent_bid: boolean;
-  extraction_method: 'regex' | 'regex+gemini' | 'cached';
-  gemini_configured: boolean;
-  gemini_error: string | null;
+  extraction_method: 'regex' | 'regex+llm' | 'cached';
+  llm_configured: boolean;
+  llm_error: string | null;
   est_value: number | null;
   emd: number | null;
   emd_required: boolean | null;
@@ -116,10 +116,10 @@ export class PdfHttpError extends Error {
   }
 }
 
-export function validateGeminiStartupConfig(): { configured: boolean } {
-  const configured = hasAiKey();
+export function validateLlmStartupConfig(): { configured: boolean } {
+  const configured = llmConfigured();
   if (!configured && env.NODE_ENV !== 'test') {
-    console.warn('[startup] OPENAI_API_KEY / GEMINI_API_KEY is not configured; PDF details will use regex extraction only.');
+    console.warn('[startup] OPENAI_API_KEY is not configured; PDF details will use regex extraction only.');
   }
   return { configured };
 }
@@ -419,7 +419,7 @@ export async function runBidReader(args: string[], timeoutMs = 60000): Promise<R
 const fmtRs = (n: number | null | undefined) =>
   n == null ? null : n >= 1e7 ? `₹${(n / 1e7).toFixed(2)} Cr` : n >= 1e5 ? `₹${(n / 1e5).toFixed(2)} lakh` : `₹${Math.round(n).toLocaleString('en-IN')}`;
 
-/** Plain summary from the extracted values (used when Gemini is off or gives none). Never guesses. */
+/** Plain summary from the extracted values (used when the AI is off or gives none). Never guesses. */
 export function buildFactSummary(title: string, r: BidReaderResult): { en: string | null; hi: string | null } {
   const en: string[] = [];
   const hi: string[] = [];
@@ -538,17 +538,17 @@ export async function defaultRunPythonParser(opts: {
   }
   const r = reader.result;
 
-  // 2. AI (OpenAI gpt-4o-mini primary, Gemini fallback) fills missing fields + summary
-  let geminiError: string | null = hasAiKey() ? null : 'OPENAI_API_KEY / GEMINI_API_KEY is not configured';
-  let usedGemini = false;
-  let gem: Awaited<ReturnType<typeof extractTenderPdfWithGemini>> = {};
+  // 2. OpenAI (optional) only fills what the document reader could not find, plus the summary
+  let llmError: string | null = llmConfigured() ? null : 'OPENAI_API_KEY is not configured';
+  let usedLlm = false;
+  let gem: Awaited<ReturnType<typeof extractTenderPdfWithLLM>> = {};
   const missing = CORE_FIELDS.filter((k) => r[k] == null).length;
-  if (hasAiKey() && pdfBuffer && pdfBuffer.length <= 8 * 1024 * 1024) {
+  if (llmConfigured() && pdfBuffer && pdfBuffer.length <= 8 * 1024 * 1024) {
     try {
-      gem = await extractTenderPdfWithGemini(opts.title, '', pdfBuffer.toString('base64'));
-      usedGemini = true;
+      gem = await extractTenderPdfWithLLM(opts.title, '', pdfBuffer.toString('base64'));
+      usedLlm = true;
     } catch (err) {
-      geminiError = (err as Error).message;
+      llmError = (err as Error).message;
     }
   }
   const pick = <T>(a: T | null | undefined, b: T | null | undefined): T | null => (a !== null && a !== undefined ? a : (b ?? null));
@@ -560,9 +560,9 @@ export async function defaultRunPythonParser(opts: {
     content_hash: hash,
     source_pdf_url: sourceUrl,
     from_parent_bid: fromParent,
-    extraction_method: usedGemini && missing > 0 ? 'regex+gemini' : 'regex',
-    gemini_configured: hasAiKey(),
-    gemini_error: geminiError,
+    extraction_method: usedLlm && missing > 0 ? 'regex+llm' : 'regex',
+    llm_configured: Boolean(llmConfigured()),
+    llm_error: llmError,
     est_value: pick(r.estimated_value, gem.est_value_rs),
     emd,
     emd_required: r.emd_required ?? (emd != null ? emd > 0 : null),
@@ -607,8 +607,8 @@ function emptyParsed(sourceUrl: string, fromParent: boolean): ParsedPdfDetails {
     source_pdf_url: sourceUrl,
     from_parent_bid: fromParent,
     extraction_method: 'regex',
-    gemini_configured: hasAiKey(),
-    gemini_error: null,
+    llm_configured: Boolean(llmConfigured()),
+    llm_error: null,
     est_value: null,
     emd: null,
     emd_required: null,
@@ -715,14 +715,14 @@ export async function resolveAuthoritativeBidIds(
 export async function getOrParseTenderDetails(
   db: DbClient,
   idParam: string,
-  options: { requireGemini?: boolean; force?: boolean; userId: string },
+  options: { requireLlm?: boolean; force?: boolean; userId: string },
   deps: PdfServiceDeps = {},
 ) {
   const tender = await findTenderByIdOrExternal(db, idParam);
   const resolved = await resolveAuthoritativeBidIds(tender, idParam, deps);
 
-  if (options.requireGemini && !hasAiKey()) {
-    throw new PdfHttpError(503, 'OPENAI_API_KEY or GEMINI_API_KEY is not configured on the backend');
+  if (options.requireLlm && !llmConfigured()) {
+    throw new PdfHttpError(503, 'OPENAI_API_KEY is not configured on the backend');
   }
 
   const meta = (tender?.extraction_meta ?? {}) as Record<string, unknown>;
@@ -757,7 +757,7 @@ export async function getOrParseTenderDetails(
     pdf_download_path: pdfPath,
     extraction_meta: {
       ...meta,
-      gemini_configured: hasAiKey(),
+      llm_configured: Boolean(llmConfigured()),
       ...extraMeta,
     },
   });
@@ -858,7 +858,7 @@ export async function getOrParseTenderDetails(
         ...meta,
         cached: true,
         unchanged_hash: true,
-        gemini_configured: hasAiKey(),
+        llm_configured: Boolean(llmConfigured()),
       },
     };
   }
@@ -879,8 +879,8 @@ export async function getOrParseTenderDetails(
     ra_qualification_rule: parsed.ra_qualification_rule,
     emd_required: parsed.emd_required,
     extraction_method: parsed.extraction_method,
-    gemini_configured: parsed.gemini_configured,
-    gemini_error: parsed.gemini_error,
+    llm_configured: parsed.llm_configured,
+    llm_error: parsed.llm_error,
     pdf_hash: parsed.content_hash ?? (typeof meta.pdf_hash === 'string' ? meta.pdf_hash : null),
     pdf_parsed: true,
     pdf_reader: 'gem_bid_reader',

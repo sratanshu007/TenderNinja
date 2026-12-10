@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import type { DbClient } from '../src/db/pool.js';
+import { enrichAllPending, enrichPendingTenders } from '../src/services/tenders/enrichment.js';
+
+const tenderRow = {
+  id: 'x', source: 'GEM', external_id: 'GEM/2026/B/1', title: 'Desktop', ministry: null, department: null,
+  organisation: null, location: null, quantity: null, end_date: null, corrigendum_at: null,
+  link: 'https://bidplus.gem.gov.in/showbidDocument/10231506', doc_url: null, est_value: null, emd: null,
+  turnover_req_lakh: null, experience_req_years: null, mse_exemption: null, startup_exemption: null, mse_preference: null,
+  documents: null, summary_hi: null, summary_en: null, extraction_status: 'pending', extraction_meta: {}, raw: {},
+};
+
+/** The "select id" query answers with the next batch of ids; every PDF read fails (the failure path is enough here). */
+function fakeDb(batches: string[][]) {
+  const selects: Array<{ text: string; params: unknown[] }> = [];
+  let i = 0;
+  const db: DbClient = {
+    async query(text: string, params: unknown[] = []) {
+      let rows: unknown[] = [];
+      if (/select id from public\.tenders/.test(text)) {
+        selects.push({ text, params });
+        rows = (batches[i++] ?? []).map((id) => ({ id }));
+      } else if (/from public\.tenders where id = \$1/.test(text)) {
+        rows = [tenderRow];
+      }
+      return { rows: rows as never[], rowCount: rows.length, command: '', oid: 0, fields: [] };
+    },
+  };
+  return { db, selects };
+}
+const failing = { runParser: async () => { throw new Error('GeM did not return a PDF'); } };
+
+describe('reading all pending bids in batches', () => {
+  it('keeps going batch after batch until nothing is left, never picking the same bid twice', async () => {
+    const { db, selects } = fakeDb([['a', 'b'], ['c'], []]);
+    const res = await enrichAllPending(db, { limit: 2, delayMs: 0, maxConsecutiveErrors: 100, deps: failing });
+    expect(res).toMatchObject({ picked: 3, failed: 3, batches: 2, stoppedEarly: false, capReached: false });
+    expect(selects).toHaveLength(3);
+    expect(selects[0].params[2]).toEqual([]);
+    expect(selects[1].params[2]).toEqual(['a', 'b']); // already tried in this run
+    expect(selects[2].params[2]).toEqual(['a', 'b', 'c']);
+  });
+
+  it('stops at maxTotal and says that more are waiting', async () => {
+    const { db, selects } = fakeDb([['a', 'b'], ['c', 'd']]);
+    const res = await enrichAllPending(db, { limit: 25, maxTotal: 2, delayMs: 0, maxConsecutiveErrors: 100, deps: failing });
+    expect(res).toMatchObject({ picked: 2, batches: 1, capReached: true });
+    expect(selects).toHaveLength(1);
+    expect(selects[0].params[0]).toBe(2); // the batch was cut down to what is left of the cap
+  });
+
+  it('stops early when GeM keeps failing', async () => {
+    const { db } = fakeDb([['a', 'b', 'c'], ['d']]);
+    const res = await enrichAllPending(db, { limit: 3, delayMs: 0, maxConsecutiveErrors: 1, deps: failing });
+    expect(res).toMatchObject({ stoppedEarly: true, batches: 1 });
+    expect(res.failed).toBe(1);
+  });
+});
+
+describe('time box', () => {
+  it('stops before the next PDF once the deadline has passed', async () => {
+    const { db } = fakeDb([['a', 'b']]);
+    const res = await enrichPendingTenders(db, { delayMs: 0, deadline: Date.now() - 1, deps: failing });
+    expect(res).toEqual({ picked: 2, parsed: 0, failed: 0, timeUp: true });
+  });
+
+  it('a session over its time stops the multi-batch loop without reading anything', async () => {
+    const { db, selects } = fakeDb([['a']]);
+    const res = await enrichAllPending(db, { delayMs: 0, deadline: Date.now() - 1, deps: failing });
+    expect(res).toMatchObject({ picked: 0, timeUp: true });
+    expect(selects).toHaveLength(0);
+  });
+
+  it('without a deadline nothing changes', async () => {
+    const { db } = fakeDb([['a']]);
+    const res = await enrichPendingTenders(db, { delayMs: 0, deps: failing });
+    expect(res).toEqual({ picked: 1, parsed: 0, failed: 1 });
+  });
+});
+
+describe('order of the queue', () => {
+  const sql = async (opts: Parameters<typeof enrichPendingTenders>[1]) => {
+    const { db, selects } = fakeDb([[]]);
+    await enrichPendingTenders(db, { delayMs: 0, ...opts });
+    return selects[0].text;
+  };
+
+  it('matched bids: best score first', async () => {
+    const t = await sql({ onlyMatched: true });
+    expect(t).toMatch(/max\(m\.score\)[\s\S]*desc nulls last/);
+    expect(t).toMatch(/exists \(select 1 from public\.matches/);
+    expect(t).not.toMatch(/interval '3 days'/);
+  });
+
+  it('all-bids queue: matched, then 3+ days left, then the rest', async () => {
+    const t = await sql({ onlyMatched: false, prioritize: true });
+    expect(t.indexOf('max(m.score)')).toBeLessThan(t.indexOf("interval '3 days'"));
+    expect(t).not.toMatch(/exists \(select 1 from public\.matches/);
+  });
+
+  it('default order is unchanged (soonest closing first)', async () => {
+    const t = await sql({});
+    expect(t).toMatch(/order by end_date asc nulls last, created_at desc/);
+  });
+});
