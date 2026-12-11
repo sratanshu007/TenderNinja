@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env } from '../config/env.js';
 import { getPool } from '../db/pool.js';
-import { enrichAllPending } from '../services/tenders/enrichment.js';
+import { enrichAllPending, parseShard, shardClause } from '../services/tenders/enrichment.js';
 import { getPdfStore } from '../services/tenders/pdfCache.js';
 
 /**
@@ -15,6 +15,8 @@ import { getPdfStore } from '../services/tenders/pdfCache.js';
  *   npm run pdf:queue -- --max-total=100  a smaller sitting
  *   npm run pdf:queue -- --max-minutes=20 stop after 20 minutes (time-boxed session)
  *   npm run pdf:queue -- --status         only show how many are left
+ *   npm run pdf:queue -- --shard=2/4      only part 2 of 4 (several people can each take a different part, so no
+ *                                         PDF is downloaded twice; every bid belongs to exactly one part)
  *
  * Order: tenders that match a business first (best score first), then bids that stay open 3+ days (soonest
  * closing first), then the rest. Same slow pace as the normal enrichment (4.5-7 s between PDFs). It stops after
@@ -48,6 +50,12 @@ async function loadState(): Promise<QueueState> {
 const saveState = (s: QueueState) => writeFile(STATE_FILE, JSON.stringify(s, null, 2));
 
 async function main(): Promise<number> {
+  const shardArg = process.argv.find((a) => a.startsWith('--shard='));
+  const shard = shardArg ? parseShard(shardArg.split('=')[1]) : null;
+  if (shardArg && !shard) {
+    console.error('[pdf:queue] --shard must look like 2/4 (part 2 of 4; 2 to 20 parts).');
+    return 1;
+  }
   const db = getPool();
   try {
     const pending = await db.query<{ n: number }>(
@@ -56,12 +64,13 @@ async function main(): Promise<number> {
          and coalesce(extraction_status, 'pending') in ('pending', 'failed')
          and enrich_attempts < $1
          and (end_date is null or end_date > now())
-         and (link like '%showbidDocument/%' or external_id like 'GEM/%')`,
+         and (link like '%showbidDocument/%' or external_id like 'GEM/%')
+         ${shardClause(shard)}`,
       [MAX_ATTEMPTS],
     );
     const left = pending.rows[0]?.n ?? 0;
     const state = await loadState();
-    console.log(`[pdf:queue] open bids still without a stored PDF: ${left}`);
+    console.log(`[pdf:queue] open bids still without a stored PDF${shard ? ` (part ${shard.index} of ${shard.count})` : ''}: ${left}`);
     console.log(`[pdf:queue] PDFs are kept in: ${getPdfStore().kind}${getPdfStore().kind === 'disk' ? ' (Supabase is not configured - using the .pdf-cache folder)' : ''}`);
     if (hasFlag('status')) {
       if (state.blocked_until) console.log(`[pdf:queue] cooling down until ${state.blocked_until}`);
@@ -90,6 +99,7 @@ async function main(): Promise<number> {
       delayMs: 4500,
       jitterMs: 2500,
       maxConsecutiveErrors: 2,
+      shard,
     });
     console.log('[pdf:queue] sitting result:', result);
 

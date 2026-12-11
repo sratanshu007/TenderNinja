@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DbClient } from '../src/db/pool.js';
-import { enrichAllPending, enrichPendingTenders } from '../src/services/tenders/enrichment.js';
+import { enrichAllPending, enrichPendingTenders, parseShard, shardClause } from '../src/services/tenders/enrichment.js';
 
 const tenderRow = {
   id: 'x', source: 'GEM', external_id: 'GEM/2026/B/1', title: 'Desktop', ministry: null, department: null,
@@ -101,5 +101,30 @@ describe('order of the queue', () => {
   it('default order is unchanged (soonest closing first)', async () => {
     const t = await sql({});
     expect(t).toMatch(/order by end_date asc nulls last, created_at desc/);
+  });
+});
+
+describe('shards (several people, each a different part)', () => {
+  it('reads "2/4" and rejects anything that is not a valid part', () => {
+    expect(parseShard('2/4')).toEqual({ index: 2, count: 4 });
+    expect(parseShard(' 4 / 4 ')).toEqual({ index: 4, count: 4 });
+    for (const bad of ['0/4', '5/4', '1/1', '1/21', 'a/b', '2', '', undefined, null, '2/4; drop table x']) {
+      expect(parseShard(bad as never)).toBeNull();
+    }
+  });
+
+  it('adds no condition without a shard, and one fixed condition with it', () => {
+    expect(shardClause(null)).toBe('');
+    expect(shardClause(undefined)).toBe('');
+    expect(shardClause({ index: 3, count: 4 })).toContain('% 4) = 2');
+  });
+
+  it('puts the shard condition into the query that picks the next bids', async () => {
+    const { db, selects } = fakeDb([[]]);
+    await enrichPendingTenders(db, { limit: 5, delayMs: 0, shard: { index: 2, count: 4 }, deps: failing });
+    expect(selects[0].text).toMatch(/hashtext\(coalesce\(external_id, id::text\)\)::bigint\) % 4\) = 1/);
+    const none = fakeDb([[]]);
+    await enrichPendingTenders(none.db, { limit: 5, delayMs: 0, deps: failing });
+    expect(none.selects[0].text).not.toMatch(/hashtext/);
   });
 });

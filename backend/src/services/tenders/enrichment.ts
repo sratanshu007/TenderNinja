@@ -4,6 +4,34 @@ import { getOrParseTenderDetails, type PdfServiceDeps } from './pdfService.js';
 
 const MAX_ATTEMPTS = 3;
 
+/** One of N equal parts of the work: part `index` (1-based) of `count`. */
+export interface Shard {
+  index: number;
+  count: number;
+}
+
+/** Reads "2/4" -> {index: 2, count: 4}. Returns null for anything that is not a valid part. */
+export function parseShard(text: string | undefined | null): Shard | null {
+  const m = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(text ?? '');
+  if (!m) return null;
+  const index = Number(m[1]);
+  const count = Number(m[2]);
+  if (!Number.isInteger(index) || !Number.isInteger(count) || count < 2 || count > 20 || index < 1 || index > count) return null;
+  return { index, count };
+}
+
+/**
+ * SQL condition that keeps only this shard's tenders. Every bid belongs to exactly one shard (decided by its
+ * GeM bid number), so several people can each read a different part without ever downloading the same PDF twice.
+ * Both numbers are validated integers, so they are safe to put into the text.
+ */
+export function shardClause(shard: Shard | null | undefined): string {
+  if (!shard) return '';
+  const count = Math.floor(shard.count);
+  const index = Math.floor(shard.index);
+  return `and (abs(hashtext(coalesce(external_id, id::text))::bigint) % ${count}) = ${index - 1}`;
+}
+
 /**
  * Reads the bid documents of open GeM tenders that have not been read yet, so matching
  * (turnover / experience / MSE / EMD) has the conditions before anyone opens the tender.
@@ -22,6 +50,8 @@ export async function enrichPendingTenders(
     skipIds?: Set<string>;
     /** Epoch ms: stop before starting the next PDF once this time has passed (a time-boxed session). */
     deadline?: number;
+    /** Only this part of the bids (e.g. part 2 of 4), so several people can work side by side. */
+    shard?: Shard | null;
     deps?: PdfServiceDeps;
   } = {},
 ): Promise<{ picked: number; parsed: number; failed: number; stoppedEarly?: boolean; timeUp?: boolean }> {
@@ -51,6 +81,7 @@ export async function enrichPendingTenders(
        and (end_date is null or end_date > now())
        and (link like '%showbidDocument/%' or external_id like 'GEM/%')
        and id::text <> all($3::text[])
+       ${shardClause(opts.shard)}
        ${matchedClause}
      order by ${orderBy}
      limit $1`,
