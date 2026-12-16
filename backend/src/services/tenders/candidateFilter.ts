@@ -1,13 +1,14 @@
 import type { DbClient } from '../../db/pool.js';
 import type { NormalizedBusinessProfile } from './profileExtractor.js';
+import { keywordSqlPatterns } from './keywordMatch.js';
 
 /**
  * Picks the open tenders worth scoring for one business, in SQL, so a database holding tens of thousands of
  * tenders is searched completely instead of only "the newest 300".
  *
- * The patterns follow the same word rules as evaluateTenderEligibility(): a keyword matches when the whole phrase,
- * or any word of it with 4+ letters, appears in the tender text; products-text tokens (3+ letters) count too.
- * The engine still makes the final decision, so this only removes tenders it would reject anyway.
+ * The patterns are exactly the word rules of keywordMatchesText() (see keywordMatch.ts): every significant word of
+ * a keyword, or of one part of "A & B", must be in the tender TITLE as a whole word. The engine makes the final
+ * decision with the same rule, so this only removes tenders it would reject anyway.
  */
 export interface CandidateRow {
   id: string;
@@ -25,6 +26,7 @@ export interface CandidateRow {
   startup_exemption: boolean | null;
   mse_preference: boolean | null;
   keywords_hit: string[] | null;
+  extraction_status: string | null;
 }
 
 const MAX_PATTERNS = 300;
@@ -34,25 +36,18 @@ const NO_KEYWORD_FALLBACK_LIMIT = 300;
 export function keywordPatterns(profile: Pick<NormalizedBusinessProfile, 'offerings'>): string[] {
   const out = new Set<string>();
   for (const k of profile.offerings.keywords) {
-    const kl = k.toLowerCase().trim();
-    if (!kl) continue;
-    out.add(kl);
-    for (const w of kl.split(/[\s&,/]+/).filter((x) => x.length >= 4)) out.add(w);
+    for (const p of keywordSqlPatterns(k)) out.add(p);
   }
   const tokens = (profile.offerings.productsText ?? '')
-    .toLowerCase()
     .split(/[,;/]+/)
     .map((s) => s.trim())
     .filter((s) => s.length >= 3);
-  for (const t of tokens) out.add(t);
+  for (const t of tokens) for (const p of keywordSqlPatterns(t)) out.add(p);
   return [...out].slice(0, MAX_PATTERNS);
 }
 
-/** Escapes LIKE wildcards so a keyword like "50%" is matched literally. */
-export const likeEscape = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
-
 const COLUMNS = `id, source, title, department, organisation, ministry, location, est_value, emd,
-       turnover_req_lakh, experience_req_years, mse_exemption, startup_exemption, mse_preference, keywords_hit`;
+       turnover_req_lakh, experience_req_years, mse_exemption, startup_exemption, mse_preference, keywords_hit, extraction_status`;
 
 export async function loadCandidates(
   db: DbClient,
@@ -60,7 +55,10 @@ export async function loadCandidates(
   cap: number,
 ): Promise<CandidateRow[]> {
   const sources = profile.offerings.sources.length ? profile.offerings.sources : ['GEM'];
-  const patterns = profile.offerings.keywords.length ? keywordPatterns(profile) : [];
+  const hasKeywords = profile.offerings.keywords.length > 0;
+  const patterns = hasKeywords ? keywordPatterns(profile) : [];
+  // Keywords that are only vague words ("material") cannot select anything: better no candidates than random ones.
+  if (hasKeywords && !patterns.length) return [];
 
   if (!patterns.length) {
     const res = await db.query<CandidateRow>(
@@ -79,11 +77,10 @@ export async function loadCandidates(
      from public.tenders
      where (end_date is null or end_date > now())
        and source = any($1::text[])
-       and lower(concat_ws(' ', title, department, organisation, ministry, array_to_string(keywords_hit, ' ')))
-           like any($2::text[])
+       and lower(title) ~ any($2::text[])
      order by created_at desc
      limit $3`,
-    [sources, patterns.map((p) => `%${likeEscape(p)}%`), cap],
+    [sources, patterns, cap],
   );
   return res.rows;
 }

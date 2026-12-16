@@ -13,7 +13,7 @@ export const sourceLabel = (s: string) => ({ GEM: 'GeM', UP: 'UP e-Tender', CPPP
 export function VerdictBadge({ verdict }: { verdict: Match['verdict'] }) {
   const { t } = useSession();
   if (verdict === 'eligible') return <Badge label={'✓ ' + t('eligible')} tone="green" />;
-  if (verdict === 'maybe') return <Badge label={'? ' + t('maybe')} tone="amber" />;
+  if (verdict === 'maybe') return null; // no "? Check" badge: every shown tender is a match worth opening
   return <Badge label={t('notEligible')} tone="red" />;
 }
 

@@ -222,7 +222,7 @@ export async function storeScraperRows(db: DbClient, rows: ScraperTenderRow[], k
         r.detail_url ?? docUrl ?? 'https://bidplus.gem.gov.in/all-bids',
         docUrl,
         r.description ?? null,
-        hits.length ? hits : kws,
+        hits, // only keywords really found in the tender text; never tag a tender with every keyword
         JSON.stringify(raw),
         meta ? JSON.stringify(meta) : null,
       ],

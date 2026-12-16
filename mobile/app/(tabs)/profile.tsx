@@ -12,6 +12,17 @@ import { useSession } from '@/lib/session';
 import { fnError, supabase } from '@/lib/supabase';
 import { colors, font } from '@/lib/theme';
 
+/** Same slabs as the business form: the number stored in the database is only a stand-in for the chosen range. */
+function turnoverLabel(lakh: number): string {
+  const slabs: [number, string][] = [
+    [25, 'Under ₹50 Lakh'], [75, '₹50 Lakh – ₹1 Cr'], [300, '₹1 Cr – ₹5 Cr'],
+    [1500, '₹5 Cr – ₹25 Cr'], [3750, '₹25 Cr – ₹50 Cr'], [6000, '₹50 Cr+'],
+  ];
+  const hit = slabs.find(([v]) => v === lakh);
+  if (hit) return hit[1];
+  return lakh >= 100 ? `₹${(lakh / 100).toFixed(2).replace(/\.?0+$/, '')} Cr` : `₹${lakh} Lakh`;
+}
+
 function Item({ icon, label, onPress, right, danger }: { icon: IconName; label: string; onPress: () => void; right?: string; danger?: boolean }) {
   return (
     <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14 }}>
@@ -84,7 +95,7 @@ export default function Profile() {
             {(active.certifications ?? []).slice(0, 3).map((c) => <Badge key={c} label={c} />)}
           </View>
           {[[t('gstin'), active.gstin], [t('udyam'), active.udyam], [t('city'), [active.city, active.state].filter(Boolean).join(', ')],
-            [t('turnover'), active.turnover_lakh != null ? `₹${active.turnover_lakh} L` : null], [t('experience'), active.experience_years]].map(([l, v]) =>
+            [t('turnover'), active.turnover_lakh != null ? turnoverLabel(Number(active.turnover_lakh)) : null], [t('experience'), active.experience_years]].map(([l, v]) =>
             v ? <View key={String(l)} style={{ flexDirection: 'row' }}><Text style={[font.small, { flex: 1 }]}>{l}</Text><Text style={[font.body, { fontWeight: '600' }]}>{String(v)}</Text></View> : null)}
           <View style={{ gap: 4 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>

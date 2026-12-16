@@ -164,7 +164,8 @@ describe('details endpoint logic', () => {
       delayMs: 0,
       deps: { runParser: async () => { throw new Error('GeM did not return a PDF'); } },
     });
-    expect(res).toEqual({ picked: 1, parsed: 0, failed: 1 });
+    expect(res).toMatchObject({ picked: 1, parsed: 0, failed: 1 });
+    expect(res.failures[0]).toMatchObject({ error: 'GeM did not return a PDF', bidSpecific: false });
     expect(calls.some((c) => c.text.includes('enrich_attempts = enrich_attempts + 1'))).toBe(true);
   });
 });

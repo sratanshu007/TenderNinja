@@ -32,6 +32,28 @@ export function shardClause(shard: Shard | null | undefined): string {
   return `and (abs(hashtext(coalesce(external_id, id::text))::bigint) % ${count}) = ${index - 1}`;
 }
 
+/** One bid whose PDF could not be read, kept so the operator can see which bids fail and why. */
+export interface PdfFailure {
+  id: string;
+  bid: string | null;
+  error: string;
+  /** True when the problem is this one bid (it has no document, the file is empty/invalid ...), not GeM refusing us. */
+  bidSpecific: boolean;
+}
+
+/**
+ * A failure that belongs to one bid, not to GeM: the bid has no document, the PDF is empty or not a PDF, the
+ * tender is not synced. These must not count towards "GeM keeps failing", otherwise a few bad bids in a row
+ * switch the whole queue off for hours. Blocks and network trouble (HTTP 403/408/429/5xx, timeouts, "fetch
+ * failed", a bid_reader that does not start) are NOT bid-specific and still stop the queue.
+ */
+export function isBidSpecificFailure(err: unknown): boolean {
+  const status = (err as { statusCode?: unknown })?.statusCode;
+  if (typeof status === 'number' && status >= 400 && status < 500 && ![403, 408, 429].includes(status)) return true;
+  const msg = String((err as Error)?.message ?? err);
+  return /no gem bid document|no bid document|no document|empty pdf|0 bytes|invalid pdf|not synced/i.test(msg);
+}
+
 /**
  * Reads the bid documents of open GeM tenders that have not been read yet, so matching
  * (turnover / experience / MSE / EMD) has the conditions before anyone opens the tender.
@@ -54,7 +76,7 @@ export async function enrichPendingTenders(
     shard?: Shard | null;
     deps?: PdfServiceDeps;
   } = {},
-): Promise<{ picked: number; parsed: number; failed: number; stoppedEarly?: boolean; timeUp?: boolean }> {
+): Promise<{ picked: number; parsed: number; failed: number; failures: PdfFailure[]; stoppedEarly?: boolean; timeUp?: boolean }> {
   const limit = Math.max(1, Math.min(opts.limit ?? env.ENRICH_BATCH, 100));
   const delayMs = opts.delayMs ?? 3000;
   const jitterMs = Math.max(0, opts.jitterMs ?? 0);
@@ -92,6 +114,7 @@ export async function enrichPendingTenders(
   let parsed = 0;
   let failed = 0;
   let consecutive = 0;
+  const failures: PdfFailure[] = [];
   let stoppedEarly = false;
   let timeUp = false;
   for (const [i, row] of rows.rows.entries()) {
@@ -105,7 +128,14 @@ export async function enrichPendingTenders(
       consecutive = 0;
     } catch (err) {
       failed++;
-      consecutive++;
+      const bidSpecific = isBidSpecificFailure(err);
+      // A bid with no document says nothing about GeM; only the other failures count towards stopping the queue.
+      if (!bidSpecific) consecutive++;
+      const message = String((err as Error).message || err).slice(0, 500);
+      const bidRow = await db
+        .query<{ external_id: string | null }>(`select external_id from public.tenders where id = $1`, [row.id])
+        .catch(() => null);
+      failures.push({ id: row.id, bid: bidRow?.rows[0]?.external_id ?? null, error: message, bidSpecific });
       await db
         .query(
           `update public.tenders
@@ -113,7 +143,7 @@ export async function enrichPendingTenders(
                extraction_status = 'failed',
                extraction_meta = coalesce(extraction_meta, '{}'::jsonb) || jsonb_build_object('last_error', $2::text, 'last_error_at', now())
            where id = $1`,
-          [row.id, String((err as Error).message || err).slice(0, 500)],
+          [row.id, message],
         )
         .catch(() => null);
       if (consecutive >= maxConsecutive) {
@@ -126,7 +156,7 @@ export async function enrichPendingTenders(
       await new Promise((r) => setTimeout(r, wait));
     }
   }
-  return { picked: rows.rows.length, parsed, failed, ...(stoppedEarly ? { stoppedEarly: true } : {}), ...(timeUp ? { timeUp: true } : {}) };
+  return { picked: rows.rows.length, parsed, failed, failures, ...(stoppedEarly ? { stoppedEarly: true } : {}), ...(timeUp ? { timeUp: true } : {}) };
 }
 
 export interface EnrichAllResult {
@@ -134,6 +164,8 @@ export interface EnrichAllResult {
   parsed: number;
   failed: number;
   batches: number;
+  /** Every bid that failed in this run (with the error), so the caller can log them. */
+  failures: PdfFailure[];
   /** True when the run stopped because GeM kept failing (not because the list ran out). */
   stoppedEarly: boolean;
   /** True when the maxTotal cap was reached, so more bids are probably still pending: run it again later. */
@@ -154,7 +186,7 @@ export async function enrichAllPending(
   const maxTotal = Math.max(1, Math.min(rawMax ?? 100, 500));
   const batchSize = Math.max(1, Math.min(rest.limit ?? env.ENRICH_BATCH, 100));
   const skipIds = new Set<string>();
-  const out: EnrichAllResult = { picked: 0, parsed: 0, failed: 0, batches: 0, stoppedEarly: false, capReached: false, timeUp: false };
+  const out: EnrichAllResult = { picked: 0, parsed: 0, failed: 0, failures: [], batches: 0, stoppedEarly: false, capReached: false, timeUp: false };
 
   while (out.picked < maxTotal) {
     if (rest.deadline && Date.now() >= rest.deadline) {
@@ -167,6 +199,7 @@ export async function enrichAllPending(
     out.picked += r.picked;
     out.parsed += r.parsed;
     out.failed += r.failed;
+    out.failures.push(...r.failures);
     if (r.stoppedEarly) {
       out.stoppedEarly = true;
       return out;

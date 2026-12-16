@@ -95,10 +95,16 @@ let columnReady = false;
 /** Same self-healing idea as the invoices table: the counter column exists even if the migration was missed. */
 async function ensureCounterColumn(db: DbClient) {
   if (columnReady) return;
-  await db.query(
-    `alter table public.profiles add column if not exists trial_keyword_changes_used integer not null default 0`,
-  );
-  columnReady = true;
+  try {
+    await db.query(
+      `alter table public.profiles add column if not exists trial_keyword_changes_used integer not null default 0`,
+    );
+    columnReady = true;
+  } catch (err) {
+    // Never block saving keywords because the self-heal failed (permissions, lock). Run
+    // supabase/migrations_trial_keyword_lock.sql once instead.
+    console.warn('[keywordPolicy] could not ensure trial_keyword_changes_used column:', (err as Error).message);
+  }
 }
 
 export async function getKeywordPolicy(db: DbClient, userId: string): Promise<KeywordPolicy> {
@@ -108,10 +114,12 @@ export async function getKeywordPolicy(db: DbClient, userId: string): Promise<Ke
       `select tier from public.subscriptions where profile_id = $1 order by current_period_end desc limit 1`,
       [userId],
     ),
-    db.query<{ trial_keyword_changes_used: number }>(
-      `select trial_keyword_changes_used from public.profiles where id = $1 limit 1`,
-      [userId],
-    ),
+    db
+      .query<{ trial_keyword_changes_used: number }>(
+        `select trial_keyword_changes_used from public.profiles where id = $1 limit 1`,
+        [userId],
+      )
+      .catch(() => ({ rows: [] as { trial_keyword_changes_used: number }[] })),
   ]);
   const tier = (sub.rows[0]?.tier || 'trial').toLowerCase();
   const isTrial = tier === 'trial';

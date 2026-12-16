@@ -1,4 +1,5 @@
 import type { NormalizedBusinessProfile } from './profileExtractor.js';
+import { keywordMatchesText } from './keywordMatch.js';
 
 export type CheckStatus = 'PASS' | 'FAIL' | 'UNKNOWN' | 'EXEMPTED';
 
@@ -44,6 +45,8 @@ export interface TenderRequirements {
   requiredCerts?: string[];
   keywordsHit?: string[];
   rawText?: string | null;
+  /** True when the bid document (PDF) of this tender has been read. Then a missing requirement means "none required". */
+  documentRead?: boolean;
 }
 
 export interface MatchEvaluation {
@@ -88,20 +91,19 @@ export function evaluateTenderEligibility(
     return null;
   }
 
-  const matchedKeywords = profile.offerings.keywords.filter((k) => {
-    const kl = k.toLowerCase().trim();
-    if (hay.includes(kl)) return true;
-    const words = kl.split(/[\s&,/]+/).filter((w) => w.length >= 4);
-    return words.length > 0 && words.some((w) => hay.includes(w));
-  });
+  // Relevance is judged on the tender's own item/category title only. A department or ministry name that happens
+  // to contain a product word ("... Cement Corporation ...") says nothing about what is being bought, and
+  // keywords_hit only records which search returned the tender, so neither can make a tender relevant.
+  // Every significant word of a keyword (or of one part of "A & B") must be present as a whole word.
+  const itemText = tender.title ?? '';
+  const matchedKeywords = profile.offerings.keywords.filter((k) => keywordMatchesText(k, itemText));
   if (profile.offerings.keywords.length > 0 && matchedKeywords.length === 0) {
-    // Also check product description tokens if exact keyword phrase didn't match
+    // Also check the free-text products list, with the same strict word rule
     const prodTokens = (profile.offerings.productsText ?? '')
-      .toLowerCase()
       .split(/[,;/]+/)
       .map((s) => s.trim())
       .filter((s) => s.length >= 3);
-    if (!prodTokens.some((tok) => hay.includes(tok))) {
+    if (!prodTokens.some((tok) => keywordMatchesText(tok, itemText))) {
       return null;
     }
   }
@@ -110,8 +112,10 @@ export function evaluateTenderEligibility(
   const bizTurnover = profile.financial.avgTurnoverLakh ?? profile.financial.annualTurnoverLakh;
 
   // 1. Turnover (distinguishes tender est_value from turnover_req_lakh; MSME/Startup exemption only when tender allows)
-  if (tender.turnoverReqLakh == null) {
-    checks.push({ key: 'turnover', status: 'UNKNOWN', mandatory: true, reason: 'Tender turnover requirement not specified' });
+  if (tender.turnoverReqLakh == null && tender.documentRead) {
+    checks.push({ key: 'turnover', status: 'PASS', mandatory: false, reason: 'No turnover requirement found in the bid document' });
+  } else if (tender.turnoverReqLakh == null) {
+    checks.push({ key: 'turnover', status: 'UNKNOWN', mandatory: true, reason: 'Tender turnover requirement not specified (bid document not read yet)' });
   } else if ((profile.registrations.isMsme && tender.mseExemption === true) || (profile.registrations.isStartup && tender.startupExemption === true)) {
     checks.push({ key: 'turnover', status: 'EXEMPTED', mandatory: true, reason: 'Exempted under tender MSE/Startup relaxation clause' });
   } else if (bizTurnover == null) {
@@ -133,8 +137,10 @@ export function evaluateTenderEligibility(
   }
 
   // 3. Project Experience (years & verified completed projects)
-  if (tender.experienceReqYears == null && tender.minSimilarProjects == null) {
-    checks.push({ key: 'project_experience', status: 'UNKNOWN', mandatory: true, reason: 'Experience requirement not specified' });
+  if (tender.experienceReqYears == null && tender.minSimilarProjects == null && tender.documentRead) {
+    checks.push({ key: 'project_experience', status: 'PASS', mandatory: false, reason: 'No experience requirement found in the bid document' });
+  } else if (tender.experienceReqYears == null && tender.minSimilarProjects == null) {
+    checks.push({ key: 'project_experience', status: 'UNKNOWN', mandatory: true, reason: 'Experience requirement not specified (bid document not read yet)' });
   } else if ((profile.registrations.isMsme && tender.mseExemption === true) || (profile.registrations.isStartup && tender.startupExemption === true)) {
     checks.push({ key: 'project_experience', status: 'EXEMPTED', mandatory: true, reason: 'Experience relaxed under tender MSE/Startup clause' });
   } else if (profile.experience.yearsInOperation == null) {

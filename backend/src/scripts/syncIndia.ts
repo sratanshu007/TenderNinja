@@ -17,6 +17,12 @@ function numFlag(name: string, fallback: number): number {
 
 const hasFlag = (name: string) => process.argv.includes(`--${name}`);
 
+process.on('exit', (code) => console.log(`[sync:india] process exiting, code=${code}`));
+process.on('unhandledRejection', (err) => {
+  console.error('[sync:india] unhandled error:', err);
+  process.exit(1);
+});
+
 async function main() {
   // Single-session Python downloader on Indian IP (avoids redundant un-cookied Node fetch hit per PDF)
   process.env.PREFER_BID_READER_DOWNLOAD = '1';
@@ -89,12 +95,16 @@ async function main() {
     //    backfill is searched completely. --match-cap=N limits candidates per business (default 5000).
     const matchCap = Math.min(numFlag('match-cap', 5000), 20000);
     let totalMatched = 0;
+    console.log(`[sync:india] matching ${profiles.length} businesses (this can take a few minutes) ...`);
+    let bizNo = 0;
     for (const profile of profiles) {
+      bizNo++;
       const candidates = await loadCandidates(db, profile, matchCap);
+      console.log(`[sync:india] business ${bizNo}/${profiles.length}: ${candidates.length} candidate tenders`);
       if (candidates.length >= matchCap) {
         console.log(`[sync:india] business ${profile.id}: candidate cap ${matchCap} reached - raise --match-cap to look at more tenders`);
       }
-      let bizMatched = 0;
+      const rows: Array<[string, string, string, number, string, string]> = [];
       for (const t of candidates) {
         const ev = evaluateTenderEligibility(profile, {
           id: t.id,
@@ -112,20 +122,30 @@ async function main() {
           startupExemption: t.startup_exemption,
           msePreference: t.mse_preference,
           keywordsHit: t.keywords_hit ?? [],
+          documentRead: t.extraction_status === 'parsed',
         });
         if (!ev || ev.verdict === 'not_eligible') continue;
+        rows.push([profile.id, t.id, ev.verdict, ev.score, ev.reasonHi, ev.reasonEn]);
+      }
+      // One round trip per 400 rows instead of one per tender (the database is far away, so this is ~100x faster).
+      for (let i = 0; i < rows.length; i += 400) {
+        const chunk = rows.slice(i, i + 400);
+        const placeholders = chunk
+          .map((_, r) => `($${r * 6 + 1}, $${r * 6 + 2}, $${r * 6 + 3}, $${r * 6 + 4}, $${r * 6 + 5}, $${r * 6 + 6})`)
+          .join(', ');
         await db.query(
           `insert into public.matches (business_id, tender_id, verdict, score, reason_hi, reason_en)
-           values ($1, $2, $3, $4, $5, $6)
+           values ${placeholders}
            on conflict (business_id, tender_id) do update
              set verdict = excluded.verdict,
                  score = excluded.score,
                  reason_hi = excluded.reason_hi,
                  reason_en = excluded.reason_en`,
-          [profile.id, t.id, ev.verdict, ev.score, ev.reasonHi, ev.reasonEn],
+          chunk.flat(),
         );
-        bizMatched++;
       }
+      const bizMatched = rows.length;
+      console.log(`[sync:india] business ${bizNo}/${profiles.length}: matched ${bizMatched}`);
       if (bizMatched > 0) {
         await db.query(`update public.businesses set last_matched_at = now() where id = $1`, [profile.id]);
       }

@@ -1,6 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { env } from '../src/config/env.js';
 import type { DbClient } from '../src/db/pool.js';
-import { enrichAllPending, enrichPendingTenders, parseShard, shardClause } from '../src/services/tenders/enrichment.js';
+import { enrichAllPending, enrichPendingTenders, isBidSpecificFailure, parseShard, shardClause } from '../src/services/tenders/enrichment.js';
+
+// These tests exercise the real PDF read path (with a fake parser). A developer machine that has
+// DISABLE_REMOTE_GEM_FETCH=true in backend/.env would short-circuit that path, so pin the flag for this file.
+const savedRemoteFlag = env.DISABLE_REMOTE_GEM_FETCH;
+beforeAll(() => {
+  env.DISABLE_REMOTE_GEM_FETCH = 'false';
+});
+afterAll(() => {
+  env.DISABLE_REMOTE_GEM_FETCH = savedRemoteFlag;
+});
 
 const tenderRow = {
   id: 'x', source: 'GEM', external_id: 'GEM/2026/B/1', title: 'Desktop', ministry: null, department: null,
@@ -20,7 +31,8 @@ function fakeDb(batches: string[][]) {
       if (/select id from public\.tenders/.test(text)) {
         selects.push({ text, params });
         rows = (batches[i++] ?? []).map((id) => ({ id }));
-      } else if (/from public\.tenders where id = \$1/.test(text)) {
+      } else if (/from public\.tenders where id = \$1/.test(text) || /from public\.tenders\s+where external_id = \$1/.test(text)) {
+        // the bid lookup by uuid, or by bid number / link (the test ids are not uuids)
         rows = [tenderRow];
       }
       return { rows: rows as never[], rowCount: rows.length, command: '', oid: 0, fields: [] };
@@ -61,7 +73,7 @@ describe('time box', () => {
   it('stops before the next PDF once the deadline has passed', async () => {
     const { db } = fakeDb([['a', 'b']]);
     const res = await enrichPendingTenders(db, { delayMs: 0, deadline: Date.now() - 1, deps: failing });
-    expect(res).toEqual({ picked: 2, parsed: 0, failed: 0, timeUp: true });
+    expect(res).toEqual({ picked: 2, parsed: 0, failed: 0, failures: [], timeUp: true });
   });
 
   it('a session over its time stops the multi-batch loop without reading anything', async () => {
@@ -74,7 +86,8 @@ describe('time box', () => {
   it('without a deadline nothing changes', async () => {
     const { db } = fakeDb([['a']]);
     const res = await enrichPendingTenders(db, { delayMs: 0, deps: failing });
-    expect(res).toEqual({ picked: 1, parsed: 0, failed: 1 });
+    expect(res).toMatchObject({ picked: 1, parsed: 0, failed: 1 });
+    expect(res.failures).toHaveLength(1);
   });
 });
 
@@ -126,5 +139,52 @@ describe('shards (several people, each a different part)', () => {
     const none = fakeDb([[]]);
     await enrichPendingTenders(none.db, { limit: 5, delayMs: 0, deps: failing });
     expect(none.selects[0].text).not.toMatch(/hashtext/);
+  });
+});
+
+describe('what counts as GeM failing', () => {
+  const noDoc = { runParser: async () => { throw Object.assign(new Error('No GeM bid document ID found for this tender'), { statusCode: 404 }); } };
+  const emptyPdf = { runParser: async () => { throw Object.assign(new Error('Empty PDF response (0 bytes) from x'), { statusCode: 422 }); } };
+  const blocked = { runParser: async () => { throw Object.assign(new Error('Upstream GeM returned HTTP 429 for bid 1'), { statusCode: 429 }); } };
+
+  it('bids with no document or an empty PDF never switch the queue off', async () => {
+    const { db } = fakeDb([['a', 'b', 'c', 'd', 'e', 'f']]);
+    const res = await enrichAllPending(db, { limit: 6, delayMs: 0, maxConsecutiveErrors: 2, deps: noDoc });
+    expect(res.stoppedEarly).toBe(false);
+    expect(res.failed).toBe(6);
+    expect(res.failures.every((f) => f.bidSpecific)).toBe(true);
+    const r2 = await enrichAllPending(fakeDb([['a', 'b', 'c']]).db, { limit: 3, delayMs: 0, maxConsecutiveErrors: 2, deps: emptyPdf });
+    expect(r2.stoppedEarly).toBe(false);
+  });
+
+  it('a block (HTTP 429) or a download that fails still stops the queue', async () => {
+    const r1 = await enrichAllPending(fakeDb([['a', 'b', 'c']]).db, { limit: 3, delayMs: 0, maxConsecutiveErrors: 2, deps: blocked });
+    expect(r1).toMatchObject({ stoppedEarly: true });
+    expect(r1.failed).toBe(2);
+    const r2 = await enrichAllPending(fakeDb([['a', 'b', 'c']]).db, { limit: 3, delayMs: 0, maxConsecutiveErrors: 2, deps: failing });
+    expect(r2).toMatchObject({ stoppedEarly: true });
+  });
+
+  it('good PDFs between failures reset the count, and every failed bid is listed with its error', async () => {
+    let n = 0;
+    const flaky = { runParser: async () => { n++; if (n % 3 !== 0) throw new Error('GeM did not return a PDF'); throw new Error('GeM did not return a PDF'); } };
+    const { db } = fakeDb([['a', 'b', 'c']]);
+    const res = await enrichAllPending(db, { limit: 3, delayMs: 0, maxConsecutiveErrors: 4, deps: flaky });
+    expect(res.failures).toHaveLength(3);
+    expect(res.failures[0]).toMatchObject({ id: 'a', bid: 'GEM/2026/B/1', bidSpecific: false });
+    expect(res.failures[0].error).toMatch(/did not return/);
+  });
+});
+
+describe('isBidSpecificFailure', () => {
+  it('tells the bid’s own problems from GeM trouble', () => {
+    expect(isBidSpecificFailure(Object.assign(new Error('x'), { statusCode: 404 }))).toBe(true);
+    expect(isBidSpecificFailure(Object.assign(new Error('x'), { statusCode: 422 }))).toBe(true);
+    expect(isBidSpecificFailure(Object.assign(new Error('x'), { statusCode: 429 }))).toBe(false);
+    expect(isBidSpecificFailure(Object.assign(new Error('x'), { statusCode: 403 }))).toBe(false);
+    expect(isBidSpecificFailure(Object.assign(new Error('x'), { statusCode: 502 }))).toBe(false);
+    expect(isBidSpecificFailure(new Error('fetch failed'))).toBe(false);
+    expect(isBidSpecificFailure(new Error('bid_reader failed to run (python)'))).toBe(false);
+    expect(isBidSpecificFailure(new Error('No GeM bid document ID found'))).toBe(true);
   });
 });

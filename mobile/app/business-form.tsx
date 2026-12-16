@@ -83,9 +83,9 @@ const MAX_VALUE_PRESETS: { short: string; label: string; lakh: number | null }[]
 export default function BusinessForm() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { t, profile, session, businesses, refresh, setActive, features } = useSession();
-  const kwLimit = Math.max(2, features?.keyword_limit ?? 2);
+  const kwLimit = Math.max(2, features?.keyword_limit ?? 3); // trial default = 3
   // Free trial: 3 keywords; ONE saved keyword can be swapped ONE time (the backend enforces it too)
-  const isTrial = features?.tier === 'trial';
+  const isTrial = !features?.tier || features.tier === 'trial'; // no subscription row = trial (same as the backend)
   const kwChangesLeft = isTrial ? (features?.keyword_changes_left ?? 1) : null;
   const editing = businesses.find((b) => b.id === id);
   const isClient = profile?.role === 'consultant';
@@ -217,28 +217,28 @@ export default function BusinessForm() {
   };
 
   const toggleKeyword = (kw: string) => {
-    setSelectedKeywords((cur) => {
-      if (cur.includes(kw)) {
-        const saved = (editing?.keywords ?? []).map((k) => k.toLowerCase());
-        if (isTrial && editing && saved.includes(kw.toLowerCase())) {
-          if ((kwChangesLeft ?? 0) <= 0) {
-            Alert.alert('Keywords locked', 'Free trial lets you change a keyword only once, and that is already used. Upgrade a plan to change keywords.');
-            return cur;
-          }
-          const alreadyRemoved = saved.filter((o) => !cur.some((c) => c.toLowerCase() === o)).length;
-          if (alreadyRemoved >= 1) {
-            Alert.alert('One change only', 'On the free trial you can change only 1 keyword. Pick a replacement for the one you removed.');
-            return cur;
-          }
+    const cur = selectedKeywords;
+    if (cur.includes(kw)) {
+      const saved = (editing?.keywords ?? []).map((k) => k.toLowerCase());
+      if (isTrial && editing && saved.includes(kw.toLowerCase())) {
+        if ((kwChangesLeft ?? 0) <= 0) {
+          Alert.alert('Keywords locked', 'Free trial lets you change a keyword only once, and that is already used. Upgrade a plan to change keywords.');
+          return;
         }
-        return cur.filter((k) => k !== kw);
+        const alreadyRemoved = saved.filter((o) => !cur.some((c) => c.toLowerCase() === o)).length;
+        if (alreadyRemoved >= 1) {
+          Alert.alert('One change only', 'On the free trial you can change only 1 keyword. Pick a replacement for the one you removed.');
+          return;
+        }
       }
-      if (cur.length >= kwLimit) {
-        Alert.alert('Keyword Limit', `Max ${kwLimit} keywords allowed — tap a selected one to swap.`);
-        return cur;
-      }
-      return [...cur, kw];
-    });
+      setSelectedKeywords(cur.filter((k) => k !== kw));
+      return;
+    }
+    if (cur.length >= kwLimit) {
+      Alert.alert('Keyword Limit', `Max ${kwLimit} keywords allowed. Tap a selected one to swap.`);
+      return;
+    }
+    setSelectedKeywords([...cur, kw]);
   };
 
   const toggleStr = (arr: string[], setArr: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {

@@ -20,13 +20,17 @@ import { getPdfStore } from '../services/tenders/pdfCache.js';
  *
  * Order: tenders that match a business first (best score first), then bids that stay open 3+ days (soonest
  * closing first), then the rest. Same slow pace as the normal enrichment (4.5-7 s between PDFs). It stops after
- * 2 failures in a row and then refuses to run for 6 hours, so GeM is not hammered.
+ * 4 GeM failures in a row (--max-failures=N changes that) and then refuses to run for 6 hours, so GeM is not
+ * hammered. A bid that simply has no document / an empty or invalid PDF does not count as a GeM failure.
+ * Every failed bid (id + error) is written to .pdfqueue-state.json under failed_bids.
  * OpenAI is OFF here (it would be one paid call per PDF); pass --llm to switch it on.
  */
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STATE_FILE = path.resolve(__dirname, '../../.pdfqueue-state.json');
 const COOLDOWN_HOURS = 6;
 const MAX_ATTEMPTS = 3; // same limit as enrichment.ts
+const DEFAULT_MAX_FAILURES = 4; // GeM failures in a row before the queue stops
+const KEEP_FAILED_BIDS = 200;
 
 const hasFlag = (name: string) => process.argv.includes(`--${name}`);
 function numFlag(name: string, fallback: number): number {
@@ -39,6 +43,8 @@ interface QueueState {
   blocked_until: string | null;
   last_error: string | null;
   sittings: Array<Record<string, unknown>>;
+  /** The most recent failed bids: which bid, why, and whether it was the bid's own problem or GeM's. */
+  failed_bids?: Array<{ at: string; id: string; bid: string | null; error: string; bidSpecific: boolean }>;
 }
 async function loadState(): Promise<QueueState> {
   try {
@@ -98,15 +104,20 @@ async function main(): Promise<number> {
       deadline: numFlag('max-minutes', 0) > 0 ? Date.now() + numFlag('max-minutes', 0) * 60_000 : undefined,
       delayMs: 4500,
       jitterMs: 2500,
-      maxConsecutiveErrors: 2,
+      maxConsecutiveErrors: numFlag('max-failures', DEFAULT_MAX_FAILURES),
       shard,
     });
-    console.log('[pdf:queue] sitting result:', result);
+    const { failures, ...summary } = result;
+    console.log('[pdf:queue] sitting result:', { ...summary, failedBids: failures.length, ownProblem: failures.filter((f) => f.bidSpecific).length });
+    for (const f of failures.slice(0, 5)) console.log(`[pdf:queue]   failed ${f.bid ?? f.id}: ${f.error.slice(0, 120)}`);
+    if (failures.length > 5) console.log(`[pdf:queue]   ... ${failures.length - 5} more in .pdfqueue-state.json (failed_bids)`);
 
-    state.sittings = [...(state.sittings ?? []).slice(-29), { at: new Date().toISOString(), ...result }];
+    const at = new Date().toISOString();
+    state.sittings = [...(state.sittings ?? []).slice(-29), { at, ...summary, failedBids: failures.length }];
+    state.failed_bids = [...(state.failed_bids ?? []), ...failures.map((f) => ({ at, ...f }))].slice(-KEEP_FAILED_BIDS);
     if (result.stoppedEarly) {
       state.blocked_until = new Date(Date.now() + COOLDOWN_HOURS * 3600_000).toISOString();
-      state.last_error = 'two failures in a row - GeM may be blocking us';
+      state.last_error = `${numFlag('max-failures', DEFAULT_MAX_FAILURES)} GeM failures in a row - GeM may be blocking us`;
       await saveState(state);
       console.log(`[pdf:queue] stopped: GeM kept failing. Cooling down until ${state.blocked_until}.`);
       return 2;

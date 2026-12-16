@@ -128,7 +128,7 @@ export default function Feed() {
   };
 
   const shown = items.filter((m) =>
-    filter === 'all' ? true : filter === 'eligible' || filter === 'maybe' ? m.verdict === filter : m.tenders.source === filter);
+    filter === 'all' ? true : filter === 'eligible' ? m.verdict !== 'not_eligible' : m.tenders.source === filter);
 
   const firstName = (profile?.full_name ?? '').trim().split(/\s+/)[0];
   const trialDays = features?.tier === 'trial' && features?.ends_at ? daysLeft(features.ends_at) : null;
@@ -182,7 +182,7 @@ export default function Feed() {
                 </Card>
               ) : null}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                {([['all', t('all')], ['eligible', t('eligible')], ['maybe', t('maybe')], ['GEM', 'GeM'], ['UP', 'UP e-Tender']] as [Filter, string][]).map(([k, l]) => (
+                {([['all', t('all')], ['eligible', t('eligible')], ['GEM', 'GeM'], ['UP', 'UP e-Tender']] as [Filter, string][]).map(([k, l]) => (
                   <Chip key={k} label={l} active={filter === k} onPress={() => setFilter(k)} />
                 ))}
               </ScrollView>
