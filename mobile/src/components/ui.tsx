@@ -199,10 +199,12 @@ export function Loading() {
 }
 
 /** Dropdown: dabane par neeche se list khulti hai (search ke saath agar lambi list ho) */
-export function Select<T extends string>({ label, value, selectedValues, options, onChange, placeholder, dark, searchPlaceholder }: {
+export function Select<T extends string>({ label, value, selectedValues, options, onChange, placeholder, dark, searchPlaceholder, doneLabel }: {
   label?: string; value: T | null | undefined; selectedValues?: T[]; options: { value: T; label: string; sub?: string }[];
-  onChange: (v: T) => void; placeholder?: string; dark?: boolean; searchPlaceholder?: string;
+  onChange: (v: T) => void; placeholder?: string; dark?: boolean; searchPlaceholder?: string; doneLabel?: string;
 }) {
+  // multi-select (selectedValues given): the list stays open after each tap, so several items can be picked in one go
+  const multi = selectedValues !== undefined;
   const [open, setOpen] = React.useState(false);
   const [q, setQ] = React.useState('');
   const cur = options.find((o) => o.value === value);
@@ -227,7 +229,7 @@ export function Select<T extends string>({ label, value, selectedValues, options
               {list.map((o) => {
                 const on = selectedValues ? selectedValues.includes(o.value) : o.value === value;
                 return (
-                  <Pressable key={o.value} onPress={() => { onChange(o.value); setOpen(false); setQ(''); }}
+                  <Pressable key={o.value} onPress={() => { onChange(o.value); if (!multi) { setOpen(false); setQ(''); } }}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }}>
                     <View style={{ flex: 1 }}>
                       <Text style={{ fontSize: 17, fontWeight: on ? '800' : '500', color: colors.text }}>{o.label}</Text>
@@ -238,6 +240,12 @@ export function Select<T extends string>({ label, value, selectedValues, options
                 );
               })}
             </ScrollView>
+            {multi ? (
+              <Pressable accessibilityRole="button" onPress={() => { setOpen(false); setQ(''); }}
+                style={{ marginHorizontal: 20, marginTop: 10, minHeight: 48, borderRadius: radius.md, backgroundColor: colors.saffron, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ fontSize: 16, fontWeight: '800', color: colors.navy }}>{doneLabel ?? 'Done'}</Text>
+              </Pressable>
+            ) : null}
           </Pressable>
         </Pressable>
       </Modal>

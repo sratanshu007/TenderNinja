@@ -698,6 +698,7 @@ export default function BusinessForm() {
                   label={`2. Select from ${activeDropdownGroup || 'Category'}`}
                   value=""
                   selectedValues={selectedKeywords}
+                  doneLabel={`Done • ${selectedKeywords.length} / ${kwLimit} selected`}
                   options={dropdownServiceOptions}
                   placeholder={
                     offeringType === 'Products'

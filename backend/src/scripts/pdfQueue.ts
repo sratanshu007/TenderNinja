@@ -15,6 +15,7 @@ import { getPdfStore } from '../services/tenders/pdfCache.js';
  *   npm run pdf:queue -- --max-total=100  a smaller sitting
  *   npm run pdf:queue -- --max-minutes=20 stop after 20 minutes (time-boxed session)
  *   npm run pdf:queue -- --status         only show how many are left
+ *   npm run pdf:queue -- --delay-ms=1500 --jitter-ms=500   shorter gap between PDFs (default 4500/2500, min 1000)
  *   npm run pdf:queue -- --shard=2/4      only part 2 of 4 (several people can each take a different part, so no
  *                                         PDF is downloaded twice; every bid belongs to exactly one part)
  *
@@ -102,8 +103,9 @@ async function main(): Promise<number> {
       limit: Math.min(numFlag('limit', 25), 60),
       maxTotal: Math.min(numFlag('max-total', 300), 1000),
       deadline: numFlag('max-minutes', 0) > 0 ? Date.now() + numFlag('max-minutes', 0) * 60_000 : undefined,
-      delayMs: 4500,
-      jitterMs: 2500,
+      // gap between PDFs: default 4.5-7 s; --delay-ms=1500 --jitter-ms=500 makes it faster (never below 1 s)
+      delayMs: Math.max(1000, numFlag('delay-ms', 4500)),
+      jitterMs: numFlag('jitter-ms', 2500),
       maxConsecutiveErrors: numFlag('max-failures', DEFAULT_MAX_FAILURES),
       shard,
     });

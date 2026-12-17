@@ -78,6 +78,7 @@ export function registerTenderRoutes(app: FastifyInstance, db: DbClient, pdfDeps
            from public.matches m
            join public.tenders t on t.id = m.tender_id
            where m.business_id = $1 and m.status <> 'skipped'
+             and t.extraction_status = 'parsed'
            order by m.score desc nulls last, m.created_at desc
            limit 150`,
       statusList.length ? [businessId, statusList] : [businessId],

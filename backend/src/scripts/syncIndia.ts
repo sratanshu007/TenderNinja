@@ -179,8 +179,9 @@ async function main() {
       limit,
       maxTotal: Math.min(numFlag('max-total', 100), 300),
       deadline,
-      delayMs: 4500,
-      jitterMs: 2500,
+      // gap between PDFs: default 4.5-7 s; --delay-ms=1500 --jitter-ms=500 makes it faster (never below 1 s)
+      delayMs: Math.max(1000, numFlag('delay-ms', 4500)),
+      jitterMs: numFlag('jitter-ms', 2500),
       maxConsecutiveErrors: 2,
     });
     console.log('[sync:india] matched PDF enrichment result:', enriched);

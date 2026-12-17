@@ -188,7 +188,10 @@ export async function fetchFeed(businessId: string, statuses: string[] | null = 
   const q = statuses?.length ? `&statuses=${encodeURIComponent(statuses.join(','))}` : '';
   const res = await backendFetch<{ items: Match[] }>(`/api/tenders/feed?business_id=${encodeURIComponent(businessId)}${q}`);
   const all = res.items ?? [];
-  const items = statuses ? all.filter((m) => statuses.includes(m.status)) : all;
+  // main feed: only tenders whose bid document (PDF) has been read; saved/applied tabs (statuses given) stay untouched
+  const items = statuses
+    ? all.filter((m) => statuses.includes(m.status))
+    : all.filter((m) => (m.tenders as { extraction_status?: string | null } | null)?.extraction_status === 'parsed');
   return { features: null, items };
 }
 
